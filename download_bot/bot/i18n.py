@@ -53,8 +53,12 @@ TEXTS: dict[str, dict[str, str]] = {
         "cancelled": "Загрузка отменена.",
         "expired": "Выбор качества устарел. Пришлите ссылку ещё раз.",
         "too_large": (
-            "Файл получился больше 50 МБ, Telegram такой не принимает.\n"
-            "Выберите качество пониже или «Только звук»."
+            "Даже самое низкое качество этого ролика больше 50 МБ.\n"
+            "Telegram такой файл не принимает."
+        ),
+        "fallback_quality": (
+            "Качество <b>{quality}</b> получилось больше 50 МБ.\n"
+            "Отправляю вариант, который помещается в лимит: <b>{fallback}</b>."
         ),
         "too_long": "Ролик длиннее 60 минут. Такие файлы бот не скачивает.",
         "live": "Прямые эфиры скачать нельзя. Пришлите ссылку на готовый ролик.",
@@ -122,8 +126,12 @@ TEXTS: dict[str, dict[str, str]] = {
         "cancelled": "Download cancelled.",
         "expired": "This quality choice has expired. Send the link again.",
         "too_large": (
-            "The file is larger than 50 MB, Telegram cannot accept it.\n"
-            "Choose a lower quality or Audio only."
+            "Even the lowest quality of this video is larger than 50 MB.\n"
+            "Telegram cannot accept that file."
+        ),
+        "fallback_quality": (
+            "Quality <b>{quality}</b> turned out to be larger than 50 MB.\n"
+            "Sending a version that fits the limit: <b>{fallback}</b>."
         ),
         "too_long": "The video is longer than 60 minutes. The bot does not download such files.",
         "live": "Live streams cannot be downloaded. Send a link to a finished video.",

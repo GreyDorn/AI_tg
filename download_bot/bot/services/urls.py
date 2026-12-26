@@ -4,7 +4,7 @@ import asyncio
 import ipaddress
 import re
 import socket
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 URL_RE = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 
@@ -33,6 +33,27 @@ def extract_url(text: str | None) -> str | None:
     if not match:
         return None
     return match.group(0).rstrip(").,]>\"'")
+
+
+def normalize_media_url(url: str) -> str:
+    """Одинаковые ролики должны совпадать, даже если ссылка чуть отличается."""
+    parsed = urlparse(url.strip())
+    host = (parsed.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    path = parsed.path.rstrip("/")
+    if host == "youtu.be":
+        video_id = path.lstrip("/").split("/")[0]
+        if video_id:
+            return f"youtube.com/watch?v={video_id}"
+    if host in {"youtube.com", "m.youtube.com", "youtube-nocookie.com"}:
+        video_id = (parse_qs(parsed.query).get("v") or [""])[0]
+        parts = [part for part in path.split("/") if part]
+        if not video_id and len(parts) >= 2 and parts[0] in {"shorts", "embed", "live"}:
+            video_id = parts[1]
+        if video_id:
+            return f"youtube.com/watch?v={video_id}"
+    return f"{host}{path}"
 
 
 def detect_platform(url: str) -> str:

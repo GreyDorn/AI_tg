@@ -21,7 +21,7 @@ from bot.services.downloader import (
     extract_media,
 )
 from bot.services.jobs import jobs
-from bot.services.urls import BadUrlError, assert_public_url, extract_url
+from bot.services.urls import BadUrlError, assert_public_url, extract_url, normalize_media_url
 from config import MAX_CONCURRENT_DOWNLOADS
 from db.database import db
 
@@ -118,6 +118,16 @@ async def on_link(message: Message, lang: str = "ru") -> None:
         await db.add_event(message.from_user.id, "download_fail")
         await _safe_edit(status, t("failed", lang))
         return
+
+    hidden = await db.get_oversized_qualities(normalize_media_url(info.url))
+    if hidden:
+        info.qualities = [item for item in info.qualities if item.key not in hidden]
+    if info.media_type != "gallery" and not info.qualities:
+        jobs.mark_free(message.from_user.id)
+        await db.add_event(message.from_user.id, "download_fail", platform=info.platform)
+        await _safe_edit(status, t("too_large", lang))
+        return
+
     await db.add_event(message.from_user.id, "link", platform=info.platform)
     job = jobs.create(message.from_user.id, message.chat.id, info)
     jobs.mark_free(message.from_user.id)
@@ -288,22 +298,25 @@ async def _run_download(
 
     result: DownloadResult | None = None
     watcher = asyncio.create_task(watch_progress())
+    sent_option = option
     try:
         async with download_slots:
-            result = await download_quality(
+            result, sent_option = await _download_fitting_quality(
+                status,
                 url,
                 option,
-                job.info.title,
-                progress=on_progress,
-                cancelled=lambda: job.cancelled,
+                job,
+                lang,
+                on_progress,
+                progress_state,
             )
         await _safe_edit(status, t("sending", lang))
-        await _send_result(status, result, option.key, job.info.platform, lang)
+        await _send_result(status, result, sent_option.key, job.info.platform, lang)
         await db.add_event(
             job.user_id,
             "download_ok",
             platform=job.info.platform,
-            quality=option.key,
+            quality=sent_option.key,
             file_size=result.filesize,
         )
         await _safe_edit(status, t("done", lang))
@@ -312,7 +325,7 @@ async def _run_download(
             job.user_id,
             "download_fail",
             platform=job.info.platform,
-            quality=option.key,
+            quality=sent_option.key,
         )
         await _safe_edit(status, _error_text(exc.code, lang))
     except Exception:
@@ -321,13 +334,89 @@ async def _run_download(
             job.user_id,
             "download_fail",
             platform=job.info.platform,
-            quality=option.key,
+            quality=sent_option.key,
         )
         await _safe_edit(status, t("failed", lang))
     finally:
         progress_state["done"] = True
         watcher.cancel()
         cleanup_result(result)
+
+
+def _quality_label(option: QualityOption, lang: str) -> str:
+    if option.key == "ready":
+        return t("btn_ready", lang)
+    if option.kind == "audio":
+        return t("btn_audio", lang)
+    return option.label
+
+
+def fallback_qualities(
+    qualities: list[QualityOption],
+    failed: QualityOption,
+) -> list[QualityOption]:
+    """Сначала более низкое видео, затем остальные варианты и звук."""
+    videos = [item for item in qualities if item.kind == "video" and item.key != failed.key]
+    if failed.height:
+        lower = [item for item in videos if item.height and item.height < failed.height]
+        lower.sort(key=lambda item: item.height or 0, reverse=True)
+        rest = [item for item in videos if item not in lower]
+        rest.sort(key=lambda item: item.height or 0, reverse=True)
+        videos = lower + rest
+    else:
+        videos.sort(key=lambda item: item.height or 0, reverse=True)
+    audio = [item for item in qualities if item.kind == "audio" and item.key != failed.key]
+    return videos + audio
+
+
+async def _download_fitting_quality(
+    status: Message,
+    url: str,
+    option: QualityOption,
+    job,
+    lang: str,
+    on_progress,
+    progress_state: dict[str, Any],
+) -> tuple[DownloadResult, QualityOption]:
+    current = option
+    tried: set[str] = set()
+    cache_url = normalize_media_url(job.info.url or url)
+    while True:
+        tried.add(current.key)
+        progress_state["percent"] = 0
+        progress_state["stage"] = "download"
+        try:
+            result = await download_quality(
+                url,
+                current,
+                job.info.title,
+                progress=on_progress,
+                cancelled=lambda: job.cancelled,
+            )
+            return result, current
+        except MediaError as exc:
+            if exc.code != "too_large" or job.cancelled:
+                raise
+            await db.remember_oversized(cache_url, current.key)
+            hidden = await db.get_oversized_qualities(cache_url)
+            candidates = [
+                item
+                for item in fallback_qualities(job.info.qualities, current)
+                if item.key not in tried and item.key not in hidden
+            ]
+            if not candidates:
+                raise
+            next_option = candidates[0]
+            await _safe_edit(
+                status,
+                t(
+                    "fallback_quality",
+                    lang,
+                    quality=html.escape(_quality_label(current, lang)),
+                    fallback=html.escape(_quality_label(next_option, lang)),
+                ),
+            )
+            current = next_option
 
 
 async def _run_gallery(status: Message, job, lang: str) -> None:

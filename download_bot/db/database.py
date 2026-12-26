@@ -68,6 +68,14 @@ class Database:
                 value TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS oversized_qualities (
+                url TEXT NOT NULL,
+                quality TEXT NOT NULL,
+                file_size INTEGER,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (url, quality)
+            );
+
             CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at);
             CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type);
             CREATE INDEX IF NOT EXISTS idx_users_last_seen ON users(last_seen);
@@ -152,6 +160,32 @@ class Database:
             (user_id, event_type, platform, quality, file_size, _iso(utcnow())),
         )
         await self.conn.commit()
+
+    async def remember_oversized(
+        self,
+        url: str,
+        quality: str,
+        file_size: int | None = None,
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO oversized_qualities(url, quality, file_size, created_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(url, quality) DO UPDATE SET
+                file_size = excluded.file_size,
+                created_at = excluded.created_at
+            """,
+            (url, quality, file_size, _iso(utcnow())),
+        )
+        await self.conn.commit()
+
+    async def get_oversized_qualities(self, url: str) -> set[str]:
+        async with self.conn.execute(
+            "SELECT quality FROM oversized_qualities WHERE url = ?",
+            (url,),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return {str(row["quality"]) for row in rows}
 
     async def get_stats(self, days: int | None = None) -> Stats:
         since = None
