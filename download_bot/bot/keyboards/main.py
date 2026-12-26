@@ -18,7 +18,13 @@ def quality_keyboard(job_id: str, info: MediaInfo, lang: str) -> InlineKeyboardM
 
     recommended_key = _recommended_key(video_options)
     for option in video_options:
-        label = option.label
+        if option.key == "ready":
+            size = option.label.replace("ready", "").strip()
+            label = t("btn_ready", lang)
+            if size:
+                label = f"{label} {size}"
+        else:
+            label = option.label
         if option.key == recommended_key:
             label = f"⭐ {label}"
         rows.append(
@@ -73,6 +79,9 @@ def stats_keyboard() -> InlineKeyboardMarkup:
 
 
 def _recommended_key(options: list[QualityOption]) -> str | None:
+    ready = next((item for item in options if item.key == "ready"), None)
+    if ready and (ready.filesize is None or ready.filesize <= 49 * 1024 * 1024):
+        return ready.key
     fitting = [
         item
         for item in options

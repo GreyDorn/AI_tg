@@ -189,6 +189,21 @@ def _has_audio(fmt: dict[str, Any]) -> bool:
     return bool(acodec and acodec != "none")
 
 
+def _is_progressive(fmt: dict[str, Any]) -> bool:
+    """Готовый файл, где видео и звук уже лежат вместе."""
+    protocol = str(fmt.get("protocol") or "https")
+    if protocol not in {"https", "http"}:
+        return False
+    vcodec = fmt.get("vcodec")
+    acodec = fmt.get("acodec")
+    if vcodec == "none" or acodec == "none":
+        return False
+    if vcodec and acodec:
+        return True
+    # Instagram часто отдаёт готовый mp4 без указания кодека.
+    return vcodec is None and acodec is None and str(fmt.get("ext") or "").lower() == "mp4"
+
+
 def _quality_px(fmt: dict[str, Any]) -> int | None:
     width = fmt.get("width")
     height = fmt.get("height")
@@ -324,6 +339,26 @@ def _build_qualities(info: dict[str, Any]) -> list[QualityOption]:
                 kind="video",
                 filesize=size,
             )
+        )
+
+    # Готовый mp4 без высоты: его можно сразу отдать в Telegram, без долгой перекодировки.
+    progressive = [
+        fmt
+        for fmt in formats
+        if _is_progressive(fmt) and not _quality_px(fmt)
+    ]
+    if progressive and options:
+        best_ready = progressive[0]
+        size = _filesize(best_ready, duration_int)
+        options.insert(
+            0,
+            QualityOption(
+                key="ready",
+                label=f"ready{_fmt_size(size)}",
+                format_selector=str(best_ready["format_id"]),
+                kind="video",
+                filesize=size,
+            ),
         )
 
     if options:
@@ -556,7 +591,7 @@ def _run_ffmpeg(args: list[str]) -> None:
         ["ffmpeg", "-y", *args],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        timeout=180,
+        timeout=300,
     )
 
 
@@ -609,13 +644,15 @@ def _ensure_telegram_video(path: Path, workdir: Path) -> Path:
             "-c:v",
             "libx264",
             "-preset",
-            "veryfast",
+            "ultrafast",
             "-crf",
-            "20",
+            "23",
             "-c:a",
             "aac",
             "-b:a",
-            "160k",
+            "128k",
+            "-threads",
+            "2",
             "-movflags",
             "+faststart",
             "-pix_fmt",

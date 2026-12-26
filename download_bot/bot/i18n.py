@@ -12,6 +12,7 @@ TEXTS: dict[str, dict[str, str]] = {
             "3. Выберите качество\n"
             "4. Дождитесь файла\n\n"
             "Новую ссылку можно присылать раз в 5 секунд.\n"
+            "Пока текущая ссылка не скачалась, следующую бот не берёт.\n"
             "Скачивайте только тот контент, на который у вас есть право."
         ),
         "help": (
@@ -21,15 +22,18 @@ TEXTS: dict[str, dict[str, str]] = {
             "/start — начало\n"
             "/help — эта справка\n"
             "/cancel — отменить текущую загрузку\n\n"
+            "Звезда отмечает рекомендуемый вариант.\n"
+            "Пока файл не скачался, новую ссылку бот не принимает.\n"
             "Если ролик больше 50 МБ, Telegram не примет файл. Тогда выберите качество пониже."
         ),
         "btn_help": "Как пользоваться",
         "btn_cancel": "Отмена",
         "btn_audio": "Только звук",
+        "btn_ready": "Готовое видео · быстро",
         "btn_download_post": "Скачать пост",
         "need_link": "Пришлите ссылку на ролик или пост. Например: https://www.tiktok.com/...",
         "cooldown": "Подождите ещё {seconds} сек. Ссылки можно присылать раз в 5 секунд.",
-        "busy": "Сначала дождитесь текущей загрузки или нажмите /cancel.",
+        "busy": "Сначала дождитесь, пока закончится текущая ссылка, или нажмите /cancel.",
         "looking": "Проверяю ссылку…",
         "choose_quality": (
             "<b>{title}</b>\n"
@@ -43,6 +47,7 @@ TEXTS: dict[str, dict[str, str]] = {
             "Нажмите кнопку, чтобы получить пост."
         ),
         "downloading": "Скачиваю: <b>{quality}</b>\n{bar} {percent}%",
+        "converting": "Готовлю видео для Telegram…",
         "sending": "Отправляю файл…",
         "done": "Готово.",
         "cancelled": "Загрузка отменена.",
@@ -76,6 +81,7 @@ TEXTS: dict[str, dict[str, str]] = {
             "3. Choose quality\n"
             "4. Wait for the file\n\n"
             "You can send a new link once every 5 seconds.\n"
+            "The bot will not take the next link until the current one is downloaded.\n"
             "Download only content you have the right to save."
         ),
         "help": (
@@ -85,15 +91,18 @@ TEXTS: dict[str, dict[str, str]] = {
             "/start — start\n"
             "/help — this help\n"
             "/cancel — cancel the current download\n\n"
+            "The star marks the recommended option.\n"
+            "The bot will not accept a new link until the current file is downloaded.\n"
             "If the video is larger than 50 MB, Telegram will reject the file. Choose a lower quality."
         ),
         "btn_help": "How to use",
         "btn_cancel": "Cancel",
         "btn_audio": "Audio only",
+        "btn_ready": "Ready video · fast",
         "btn_download_post": "Download post",
         "need_link": "Send a link to a video or post. Example: https://www.tiktok.com/...",
         "cooldown": "Wait {seconds} more sec. Links can be sent once every 5 seconds.",
-        "busy": "Wait for the current download to finish or tap /cancel.",
+        "busy": "Wait until the current link is finished or tap /cancel.",
         "looking": "Checking the link…",
         "choose_quality": (
             "<b>{title}</b>\n"
@@ -107,6 +116,7 @@ TEXTS: dict[str, dict[str, str]] = {
             "Tap the button to receive the post."
         ),
         "downloading": "Downloading: <b>{quality}</b>\n{bar} {percent}%",
+        "converting": "Preparing the video for Telegram…",
         "sending": "Sending the file…",
         "done": "Done.",
         "cancelled": "Download cancelled.",
@@ -134,7 +144,9 @@ TEXTS: dict[str, dict[str, str]] = {
 
 
 def resolve_lang(language_code: str | None) -> str:
-    if language_code and language_code.lower().startswith("en"):
+    if language_code and language_code.lower().startswith("ru"):
+        return "ru"
+    if language_code:
         return "en"
     return "ru"
 

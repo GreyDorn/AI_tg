@@ -44,6 +44,13 @@ class JobStore:
     def is_busy(self, user_id: int) -> bool:
         return user_id in self._active_users
 
+    def has_open_job(self, user_id: int) -> bool:
+        self.cleanup()
+        return any(job.user_id == user_id for job in self._jobs.values())
+
+    def is_occupied(self, user_id: int) -> bool:
+        return self.is_busy(user_id) or self.has_open_job(user_id)
+
     def mark_busy(self, user_id: int) -> None:
         self._active_users.add(user_id)
 
@@ -52,9 +59,10 @@ class JobStore:
 
     def cancel_user(self, user_id: int) -> bool:
         found = False
-        for job in self._jobs.values():
+        for job_id, job in list(self._jobs.items()):
             if job.user_id == user_id:
                 job.cancelled = True
+                self._jobs.pop(job_id, None)
                 found = True
         if user_id in self._active_users:
             found = True

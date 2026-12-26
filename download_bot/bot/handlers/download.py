@@ -73,11 +73,9 @@ async def _safe_edit(message: Message, text: str, **kwargs: Any) -> None:
 async def cmd_cancel(message: Message, lang: str = "ru") -> None:
     if not message.from_user:
         return
-    if jobs.cancel_user(message.from_user.id):
-        jobs.mark_free(message.from_user.id)
-        await message.answer(t("cancelled", lang))
-    else:
-        await message.answer(t("cancelled", lang))
+    jobs.cancel_user(message.from_user.id)
+    jobs.mark_free(message.from_user.id)
+    await message.answer(t("cancelled", lang))
 
 
 @router.message(F.text | F.caption)
@@ -95,30 +93,34 @@ async def on_link(message: Message, lang: str = "ru") -> None:
         await message.answer(t("need_link", lang))
         return
 
-    if jobs.is_busy(message.from_user.id):
+    if jobs.is_occupied(message.from_user.id):
         await message.answer(t("busy", lang))
         return
 
+    jobs.mark_busy(message.from_user.id)
     status = await message.answer(t("looking", lang))
     try:
         await assert_public_url(url)
         info = await extract_media(url)
     except BadUrlError as exc:
+        jobs.mark_free(message.from_user.id)
         await db.add_event(message.from_user.id, "download_fail", platform=None)
         await _safe_edit(status, _error_text(exc.args[0] if exc.args else "bad_url", lang))
         return
     except MediaError as exc:
+        jobs.mark_free(message.from_user.id)
         await db.add_event(message.from_user.id, "download_fail")
         await _safe_edit(status, _error_text(exc.code, lang))
         return
     except Exception:
+        jobs.mark_free(message.from_user.id)
         logger.exception("Unexpected extract error")
         await db.add_event(message.from_user.id, "download_fail")
         await _safe_edit(status, t("failed", lang))
         return
-
     await db.add_event(message.from_user.id, "link", platform=info.platform)
     job = jobs.create(message.from_user.id, message.chat.id, info)
+    jobs.mark_free(message.from_user.id)
     title = html.escape(info.title)
     duration = _format_duration(info.duration)
 
@@ -158,6 +160,9 @@ async def cb_cancel(callback: CallbackQuery, lang: str = "ru") -> None:
     if job and callback.from_user and job.user_id == callback.from_user.id:
         job.cancelled = True
         jobs.drop(job_id)
+        jobs.mark_free(callback.from_user.id)
+    elif callback.from_user:
+        jobs.cancel_user(callback.from_user.id)
         jobs.mark_free(callback.from_user.id)
     if callback.message:
         await _safe_edit(callback.message, t("cancelled", lang))
@@ -232,18 +237,32 @@ async def _run_download(
     job,
     lang: str,
 ) -> None:
-    quality_label = option.label if option.kind == "video" else t("btn_audio", lang)
-    progress_state = {"percent": 0, "done": False}
+    if option.key == "ready":
+        quality_label = t("btn_ready", lang)
+    elif option.kind == "video":
+        quality_label = option.label
+    else:
+        quality_label = t("btn_audio", lang)
+    progress_state = {"percent": 0, "stage": "download", "done": False}
 
-    def on_progress(percent: float, _stage: str) -> None:
+    def on_progress(percent: float, stage: str) -> None:
         progress_state["percent"] = int(percent)
+        progress_state["stage"] = stage
 
     async def watch_progress() -> None:
         last_sent = -1
+        last_stage = ""
         while not progress_state["done"]:
             value = int(progress_state["percent"])
-            if value >= last_sent + 8 or (value == 100 and last_sent != 100):
+            stage = str(progress_state["stage"])
+            if stage == "convert" and last_stage != "convert":
+                last_stage = stage
+                await _safe_edit(status, t("converting", lang))
+            elif stage != "convert" and (
+                value >= last_sent + 8 or (value == 100 and last_sent != 100)
+            ):
                 last_sent = value
+                last_stage = stage
                 await _safe_edit(
                     status,
                     t(

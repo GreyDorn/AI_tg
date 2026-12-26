@@ -5,6 +5,7 @@ from aiogram import BaseMiddleware
 from aiogram.types import Message, TelegramObject
 
 from bot.i18n import t
+from bot.services.jobs import jobs
 from bot.services.urls import extract_url
 from config import LINK_COOLDOWN_SECONDS
 
@@ -27,6 +28,10 @@ class LinkRateLimitMiddleware(BaseMiddleware):
             return await handler(event, data)
 
         if not extract_url(message.text or message.caption):
+            return await handler(event, data)
+
+        # Пока текущая ссылка не закончена, новую не принимаем и не тратим лимит.
+        if jobs.is_occupied(tg_user.id):
             return await handler(event, data)
 
         now = time.monotonic()
