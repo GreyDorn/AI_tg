@@ -1,77 +1,68 @@
-"""Require a MAX channel subscription before the help bot talks to a user."""
+"""Require a Telegram channel subscription before the help bot talks to a user."""
 
 from __future__ import annotations
 
 import logging
 
-from config import HELP_REQUIRED_CHANNEL, HELP_REQUIRED_CHANNEL_ID
-from help_bot import api
+from aiogram import Bot
+from aiogram.enums import ChatMemberStatus
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+
+from config import HELP_REQUIRED_CHANNEL
 
 logger = logging.getLogger(__name__)
 
-CHANNEL_LINK = f"https://max.ru/{HELP_REQUIRED_CHANNEL}"
+_SUBSCRIBED = {
+    ChatMemberStatus.MEMBER,
+    ChatMemberStatus.ADMINISTRATOR,
+    ChatMemberStatus.CREATOR,
+}
 
-_chat_id: int | None = HELP_REQUIRED_CHANNEL_ID or None
+
+def channel_username() -> str:
+    return HELP_REQUIRED_CHANNEL
 
 
 def channel_link() -> str:
-    return CHANNEL_LINK
+    return f"https://t.me/{HELP_REQUIRED_CHANNEL}"
 
 
-def remember_chat_id(chat_id: int) -> None:
-    global _chat_id
-    _chat_id = chat_id
+def channel_chat_id() -> str:
+    return f"@{HELP_REQUIRED_CHANNEL}"
 
 
-async def resolve_channel_id() -> int | None:
-    global _chat_id
-    if _chat_id:
-        return _chat_id
-
-    for link in (HELP_REQUIRED_CHANNEL, f"@{HELP_REQUIRED_CHANNEL}"):
-        chat = await api.get_chat_by_link(link)
-        if chat and chat.get("chat_id") is not None:
-            _chat_id = int(chat["chat_id"])
-            logger.info("Канал %s: chat_id=%s", CHANNEL_LINK, _chat_id)
-            return _chat_id
-
-    logger.error("Не удалось узнать chat_id канала %s", CHANNEL_LINK)
-    return None
-
-
-async def ensure_bot_can_check() -> None:
-    chat_id = await resolve_channel_id()
-    if chat_id is None:
+async def ensure_bot_can_check(bot: Bot) -> None:
+    try:
+        chat = await bot.get_chat(channel_chat_id())
+        me = await bot.get_me()
+        member = await bot.get_chat_member(chat.id, me.id)
+    except (TelegramBadRequest, TelegramForbiddenError) as exc:
         logger.error(
-            "Добавьте бота администратором канала %s и при необходимости укажите HELP_REQUIRED_CHANNEL_ID",
-            CHANNEL_LINK,
+            "Не удалось проверить канал %s: %s. Добавьте бота администратором канала.",
+            channel_link(),
+            exc,
         )
         return
 
-    membership = await api.get_bot_membership(chat_id)
-    if not membership:
-        logger.error("Бот не видит канал %s. Добавьте его администратором канала.", CHANNEL_LINK)
+    if member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR):
+        logger.error(
+            "Бот есть в канале %s, но он не администратор. Без этого подписку проверить нельзя.",
+            channel_link(),
+        )
         return
-    if not membership.get("is_admin") and not membership.get("is_owner"):
-        logger.error("Бот есть в канале %s, но он не администратор. Без этого подписку проверить нельзя.", CHANNEL_LINK)
-        return
-    logger.info("Проверка подписки на %s включена", CHANNEL_LINK)
+    logger.info("Проверка подписки на %s включена", channel_link())
 
 
-async def is_subscribed(user_id: int) -> bool | None:
+async def is_subscribed(bot: Bot, user_id: int) -> bool | None:
     """True if subscribed, False if not, None if the check itself failed."""
-    chat_id = await resolve_channel_id()
-    if chat_id is None:
-        return None
     try:
-        member = await api.get_chat_member(chat_id, user_id)
-    except Exception:
-        logger.exception("Не удалось проверить подписку пользователя %s", user_id)
+        member = await bot.get_chat_member(channel_chat_id(), user_id)
+    except (TelegramBadRequest, TelegramForbiddenError) as exc:
+        logger.error("Не удалось проверить подписку пользователя %s: %s", user_id, exc)
         return None
-    return member is not None
 
-
-def channel_matches(chat: dict) -> bool:
-    link = str(chat.get("link") or "").rstrip("/").lower()
-    title_link = f"max.ru/{HELP_REQUIRED_CHANNEL}".lower()
-    return link.endswith(title_link) or link.endswith("/" + HELP_REQUIRED_CHANNEL.lower())
+    if member.status in _SUBSCRIBED:
+        return True
+    if member.status == ChatMemberStatus.RESTRICTED and getattr(member, "is_member", False):
+        return True
+    return False

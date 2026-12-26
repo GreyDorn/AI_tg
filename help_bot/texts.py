@@ -15,13 +15,13 @@ BUDGET_LABELS = {
 
 SUBSCRIBE = (
     "Чтобы пользоваться ботом «Домой», сначала подпишитесь на канал:\n"
-    "https://max.ru/rabotavahtoi\n\n"
+    "https://t.me/vahtovikru\n\n"
     "После подписки нажмите «Я подписался»."
 )
 
 SUBSCRIBE_CHECK_FAILED = (
     "Сейчас не получается проверить подписку на канал.\n"
-    "Подпишитесь на https://max.ru/rabotavahtoi и нажмите «Я подписался» чуть позже."
+    "Подпишитесь на https://t.me/vahtovikru и нажмите «Я подписался» чуть позже."
 )
 
 WELCOME = (
