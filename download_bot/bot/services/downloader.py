@@ -17,6 +17,12 @@ from yt_dlp.utils import DownloadError as YtdlpDownloadError
 from yt_dlp.utils import ExtractorError
 
 from bot.services.urls import detect_platform
+from bot.services.youtube_fallback import (
+    FallbackError,
+    build_fallback_qualities,
+    download_youtube_format,
+    extract_youtube,
+)
 from config import (
     COOKIES_FILE,
     DOWNLOAD_DIR,
@@ -64,6 +70,7 @@ class QualityOption:
     kind: str
     filesize: int | None = None
     height: int | None = None
+    backend: str = "ytdlp"
 
 
 @dataclass
@@ -83,6 +90,7 @@ class MediaInfo:
     qualities: list[QualityOption] = field(default_factory=list)
     gallery: list[GalleryItem] = field(default_factory=list)
     thumbnail: str | None = None
+    backend: str = "ytdlp"
 
 
 @dataclass
@@ -427,15 +435,77 @@ def _normalize_info(url: str, raw: dict[str, Any]) -> MediaInfo:
     )
 
 
-async def extract_media(url: str) -> MediaInfo:
-    loop = asyncio.get_running_loop()
+def _youtube_fallback_info(url: str, data: dict[str, Any]) -> MediaInfo:
+    qualities = [
+        QualityOption(
+            key=item["key"],
+            label=item["label"],
+            format_selector=item["key"],
+            kind=item["kind"],
+            filesize=item["filesize"],
+            height=item["height"],
+            backend="youtube_fallback",
+        )
+        for item in build_fallback_qualities(data)
+    ]
+    if not qualities:
+        raise MediaError("unsupported")
+    duration = data.get("duration")
     try:
-        raw = await loop.run_in_executor(_EXECUTOR, _extract_sync, url)
-        return _normalize_info(url, raw)
-    except MediaError:
+        duration_int = int(duration) if duration else None
+    except (TypeError, ValueError):
+        duration_int = None
+    return MediaInfo(
+        url=url,
+        title=_clean_title(data.get("title")),
+        platform="YouTube",
+        duration=duration_int,
+        media_type="video",
+        qualities=qualities,
+        thumbnail=data.get("thumbnail"),
+        backend="youtube_fallback",
+    )
+
+
+async def _extract_youtube_fallback(url: str) -> MediaInfo:
+    try:
+        data = await extract_youtube(url)
+        return _youtube_fallback_info(url, data)
+    except FallbackError as exc:
+        raise MediaError(exc.code) from exc
+
+
+async def _extract_with_ytdlp(url: str) -> MediaInfo:
+    loop = asyncio.get_running_loop()
+    raw = await loop.run_in_executor(_EXECUTOR, _extract_sync, url)
+    return _normalize_info(url, raw)
+
+
+async def extract_media(url: str) -> MediaInfo:
+    is_youtube = detect_platform(url) == "YouTube"
+    try:
+        if is_youtube:
+            return await asyncio.wait_for(_extract_with_ytdlp(url), timeout=60)
+        return await _extract_with_ytdlp(url)
+    except asyncio.TimeoutError as exc:
+        if is_youtube:
+            logger.info("YouTube extract timed out, trying fallback")
+            return await _extract_youtube_fallback(url)
+        raise MediaError("failed") from exc
+    except MediaError as exc:
+        if is_youtube and exc.code in {
+            "youtube_blocked",
+            "failed",
+            "unsupported",
+            "private",
+        }:
+            logger.info("yt-dlp could not open YouTube, trying fallback")
+            return await _extract_youtube_fallback(url)
         raise
     except (YtdlpDownloadError, ExtractorError, OSError) as exc:
         logger.info("Extract failed for %s: %s", url, exc)
+        if is_youtube:
+            return await _extract_youtube_fallback(url)
         raise _map_error(exc) from exc
 
 
@@ -638,22 +708,37 @@ async def download_quality(
     cancel_flag = cancelled or (lambda: False)
     loop = asyncio.get_running_loop()
     try:
-        raw_path = await loop.run_in_executor(
-            _EXECUTOR,
-            _download_sync,
-            url,
-            option,
-            workdir,
-            progress,
-            cancel_flag,
-        )
+        if option.backend == "youtube_fallback":
+            try:
+                raw_path = await download_youtube_format(
+                    url,
+                    option.key,
+                    workdir,
+                    progress=progress,
+                    cancelled=cancel_flag,
+                )
+            except FallbackError as exc:
+                raise MediaError(exc.code) from exc
+        else:
+            raw_path = await loop.run_in_executor(
+                _EXECUTOR,
+                _download_sync,
+                url,
+                option,
+                workdir,
+                progress,
+                cancel_flag,
+            )
         if cancel_flag():
             raise MediaError("cancelled")
 
         if option.kind == "audio":
-            final_path = await loop.run_in_executor(
-                _EXECUTOR, _extract_mp3, raw_path, workdir
-            )
+            if raw_path.suffix.lower() == ".mp3":
+                final_path = raw_path
+            else:
+                final_path = await loop.run_in_executor(
+                    _EXECUTOR, _extract_mp3, raw_path, workdir
+                )
             kind = "audio"
         else:
             if progress:

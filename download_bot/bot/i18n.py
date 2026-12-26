@@ -56,8 +56,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "playlist": "Это плейлист. Пришлите ссылку на один ролик.",
         "private": "Этот пост закрытый или требует входа. Скачать его не получится.",
         "youtube_blocked": (
-            "YouTube сейчас не отдал этот ролик серверу бота.\n"
-            "Попробуйте другую ссылку или повторите позже."
+            "Не получилось скачать этот ролик с YouTube.\n"
+            "Проверьте, что видео открытое, и пришлите ссылку ещё раз."
         ),
         "unsupported": "Не получилось открыть эту ссылку. Проверьте, что пост открытый и ссылка полная.",
         "failed": "Не получилось скачать. Попробуйте другую ссылку или качество пониже.",
@@ -120,8 +120,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "playlist": "This is a playlist. Send a link to a single video.",
         "private": "This post is private or requires login. It cannot be downloaded.",
         "youtube_blocked": (
-            "YouTube did not give this video to the bot server.\n"
-            "Try another link or try again later."
+            "Could not download this YouTube video.\n"
+            "Make sure the video is public and send the link again."
         ),
         "unsupported": "Could not open this link. Make sure the post is public and the link is complete.",
         "failed": "Download failed. Try another link or a lower quality.",
