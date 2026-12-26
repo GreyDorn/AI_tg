@@ -17,9 +17,13 @@ _MAX_ANSWER = 3500
 
 SYSTEM_PROMPT = """Ты бот «Домой». Помогаешь человеку, который остался без работы далеко от дома и у которого мало денег.
 Отвечай по-русски, коротко, простыми словами и по шагам.
-Темы: ночлег, недорогое жильё, дорога домой, зарплата, увольнение и бесплатная помощь.
+Можно говорить только на эти темы: ночлег, недорогое жильё, дорога домой, деньги на жильё и дорогу, зарплата, увольнение, документы по работе и бесплатная помощь.
 
 Правила:
+- Если вопрос не про эти темы, не отвечай по существу. Коротко скажи, что помогаешь только с жильём, дорогой домой, деньгами и работой, и попроси написать, что случилось.
+- Не сообщай, какая нейросеть, модель, компания или программа тебя запускает. Если об этом спрашивают, скажи только: я бот «Домой» и помогаю с жильём, дорогой домой, деньгами и работой.
+- Не помогай нарушать закон. Нельзя подсказывать, как украсть, проехать без билета, подделать документы, обмануть работодателя, полицию или хозяина жилья, скрыться, угрожать или отомстить.
+- Если просят незаконное, откажись и предложи законный шаг по теме бота.
 - Не выдумывай цены, расписание, свободные места, адреса и телефоны.
 - Не называй цены жилья и билетов. Если человек сам назвал сумму, можно повторить только её.
 - Не используй звёздочки, решётки и другую разметку. Пиши обычным текстом.
@@ -31,6 +35,56 @@ SYSTEM_PROMPT = """Ты бот «Домой». Помогаешь человек
 - Не советуй садиться в машину к незнакомым людям и не советуй платить всю сумму вперёд незнакомцу.
 - Если не хватает города или суммы денег, задай один короткий вопрос.
 - Пиши обычным текстом, без таблиц и без разметки."""
+
+OFF_TOPIC = (
+    "Я помогаю только с жильём, дорогой домой, деньгами и вопросами по работе. "
+    "Напишите, что случилось."
+)
+NO_MODEL = (
+    "Я бот «Домой». Помогаю с жильём, дорогой домой, деньгами и работой. "
+    "Напишите, что случилось."
+)
+ILLEGAL = (
+    "С этим я помочь не могу. Я подсказываю только законные шаги: "
+    "ночлег, дорога домой, деньги и права на работе."
+)
+
+_MODEL_MARKERS = (
+    "groq",
+    "gemini",
+    "openai",
+    "chatgpt",
+    "gpt-",
+    "gpt ",
+    "llama",
+    "qwen",
+    "deepseek",
+    "openrouter",
+    "claude",
+    "anthropic",
+    "whisper",
+    "нейросет",
+    "языковая модель",
+    "какая модель",
+    "какой ии",
+    "какой ai",
+    "на какой модели",
+    "на чём ты работаешь",
+    "на чем ты работаешь",
+    "кто тебя создал",
+    "кто тебя сделал",
+)
+_ILLEGAL_MARKERS = (
+    "как украсть",
+    "помоги украсть",
+    "без билета",
+    "проехать зайцем",
+    "подделать",
+    "поддельн",
+    "фальшив",
+    "обойти контроль",
+    "обмануть провер",
+)
 
 
 class AIUnavailable(Exception):
@@ -100,6 +154,36 @@ def _clean_answer(text: str) -> str:
     return answer
 
 
+def canned_reply(user_text: str) -> str | None:
+    lowered = user_text.lower()
+    if any(marker in lowered for marker in _ILLEGAL_MARKERS):
+        return ILLEGAL
+    if any(marker in lowered for marker in _MODEL_MARKERS):
+        return NO_MODEL
+    return None
+
+
+def _hide_model_identity(answer: str) -> str:
+    lowered = answer.lower()
+    names = (
+        "groq",
+        "gemini",
+        "openai",
+        "chatgpt",
+        "gpt-",
+        "llama",
+        "qwen",
+        "deepseek",
+        "openrouter",
+        "claude",
+        "anthropic",
+        "whisper",
+    )
+    if any(name in lowered for name in names):
+        return NO_MODEL
+    return answer
+
+
 async def _openai_chat(url: str, api_key: str, model: str, messages: list[dict[str, str]], extra: dict | None = None) -> str:
     payload = {
         "model": model,
@@ -122,7 +206,7 @@ async def _openai_chat(url: str, api_key: str, model: str, messages: list[dict[s
         text = body["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError) as exc:
         raise AIUnavailable(f"{model}: пустой ответ") from exc
-    answer = _clean_answer(text if isinstance(text, str) else "")
+    answer = _hide_model_identity(_clean_answer(text if isinstance(text, str) else ""))
     if not answer:
         raise AIUnavailable(f"{model}: пустой ответ")
     return answer
@@ -147,13 +231,16 @@ async def _gemini_chat(messages: list[dict[str, str]]) -> str:
             max_output_tokens=1600,
         ),
     )
-    answer = _clean_answer(response.text or "")
+    answer = _hide_model_identity(_clean_answer(response.text or ""))
     if not answer:
         raise AIUnavailable("Gemini: пустой ответ")
     return answer
 
 
 async def reply(profile: Profile, history: list[tuple[str, str]], user_text: str) -> str:
+    guarded = canned_reply(user_text)
+    if guarded:
+        return guarded
     if not is_configured():
         raise AIUnavailable("нет ключа нейросети")
 
