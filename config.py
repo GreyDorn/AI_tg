@@ -268,6 +268,11 @@ MAX_BOT_PORT: int = int(os.getenv("MAX_BOT_PORT", "8090"))
 MAX_ADMIN_ID: int = int(os.getenv("MAX_ADMIN_ID", "0"))
 LLM_GATEWAY_URL: str = os.getenv("LLM_GATEWAY_URL", "")
 
+# Telegram help bot «Домой» (@rabota_helpbot). Отдельный токен, не путать с BOT_TOKEN.
+HELP_BOT_TOKEN: str = os.getenv("HELP_BOT_TOKEN", "")
+HELP_BOT_DB: str = os.getenv("HELP_BOT_DB", "help_bot.db")
+HELP_REQUIRED_CHANNEL: str = os.getenv("HELP_REQUIRED_CHANNEL", "vahtovikru").strip().lstrip("@")
+
 # Growth automation
 DAILY_REMINDER_ENABLED: bool = os.getenv("DAILY_REMINDER_ENABLED", "true").lower() in ("1", "true", "yes")
 DAILY_REMINDER_HOUR_UTC: int = int(os.getenv("DAILY_REMINDER_HOUR_UTC", "9"))
