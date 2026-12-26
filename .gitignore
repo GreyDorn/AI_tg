@@ -4,6 +4,8 @@
 # База данных
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
 
 # Python
 __pycache__/
@@ -17,3 +19,12 @@ env/
 .idea/
 .vscode/
 *.swp
+
+# Download bot runtime
+download_bot/.env
+download_bot/downloads/
+download_bot/cookies.txt
+download_bot/*.db
+download_bot/*.db-journal
+download_bot/*.db-wal
+download_bot/*.db-shm
