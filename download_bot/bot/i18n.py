@@ -1,0 +1,145 @@
+from typing import Any
+
+
+TEXTS: dict[str, dict[str, str]] = {
+    "ru": {
+        "start": (
+            "Привет, <b>{name}</b>!\n\n"
+            "Пришлите ссылку на ролик или пост — я скачаю его и пришлю сюда.\n\n"
+            "<b>Как пользоваться</b>\n"
+            "1. Скопируйте ссылку из YouTube, Instagram, TikTok или другой соцсети\n"
+            "2. Вставьте её в этот чат\n"
+            "3. Выберите качество\n"
+            "4. Дождитесь файла\n\n"
+            "Новую ссылку можно присылать раз в 5 секунд.\n"
+            "Скачивайте только тот контент, на который у вас есть право."
+        ),
+        "help": (
+            "<b>Поддерживаются</b>\n"
+            "YouTube, Instagram, TikTok, X/Twitter, VK, Reddit, Facebook и многие другие сайты.\n\n"
+            "<b>Команды</b>\n"
+            "/start — начало\n"
+            "/help — эта справка\n"
+            "/cancel — отменить текущую загрузку\n\n"
+            "Если ролик больше 50 МБ, Telegram не примет файл. Тогда выберите качество пониже."
+        ),
+        "btn_help": "Как пользоваться",
+        "btn_cancel": "Отмена",
+        "btn_audio": "Только звук",
+        "btn_download_post": "Скачать пост",
+        "need_link": "Пришлите ссылку на ролик или пост. Например: https://www.tiktok.com/...",
+        "cooldown": "Подождите ещё {seconds} сек. Ссылки можно присылать раз в 5 секунд.",
+        "busy": "Сначала дождитесь текущей загрузки или нажмите /cancel.",
+        "looking": "Проверяю ссылку…",
+        "choose_quality": (
+            "<b>{title}</b>\n"
+            "{meta}"
+            "Выберите качество перед получением ролика:"
+        ),
+        "meta_line": "{platform} · {duration}\n\n",
+        "gallery_ready": (
+            "<b>{title}</b>\n"
+            "{platform} · файлов: {count}\n\n"
+            "Нажмите кнопку, чтобы получить пост."
+        ),
+        "downloading": "Скачиваю: <b>{quality}</b>\n{bar} {percent}%",
+        "sending": "Отправляю файл…",
+        "done": "Готово.",
+        "cancelled": "Загрузка отменена.",
+        "expired": "Выбор качества устарел. Пришлите ссылку ещё раз.",
+        "too_large": (
+            "Файл получился больше 50 МБ, Telegram такой не принимает.\n"
+            "Выберите качество пониже или «Только звук»."
+        ),
+        "too_long": "Ролик длиннее 60 минут. Такие файлы бот не скачивает.",
+        "live": "Прямые эфиры скачать нельзя. Пришлите ссылку на готовый ролик.",
+        "playlist": "Это плейлист. Пришлите ссылку на один ролик.",
+        "private": "Этот пост закрытый или требует входа. Скачать его не получится.",
+        "youtube_blocked": (
+            "YouTube сейчас не отдал этот ролик серверу бота.\n"
+            "Попробуйте другую ссылку или повторите позже."
+        ),
+        "unsupported": "Не получилось открыть эту ссылку. Проверьте, что пост открытый и ссылка полная.",
+        "failed": "Не получилось скачать. Попробуйте другую ссылку или качество пониже.",
+        "no_audio": "В этом ролике нет звуковой дорожки. Выберите качество видео.",
+        "bad_url": "Нужна обычная ссылка, которая начинается с http:// или https://.",
+        "stats_denied": "Эта команда только для администратора.",
+        "admin_claimed": "Вы назначены администратором этого бота. Статистика: /stats",
+    },
+    "en": {
+        "start": (
+            "Hi, <b>{name}</b>!\n\n"
+            "Send a link to a video or post — I will download it and send it here.\n\n"
+            "<b>How to use</b>\n"
+            "1. Copy a link from YouTube, Instagram, TikTok or another social network\n"
+            "2. Paste it into this chat\n"
+            "3. Choose quality\n"
+            "4. Wait for the file\n\n"
+            "You can send a new link once every 5 seconds.\n"
+            "Download only content you have the right to save."
+        ),
+        "help": (
+            "<b>Supported</b>\n"
+            "YouTube, Instagram, TikTok, X/Twitter, VK, Reddit, Facebook and many other sites.\n\n"
+            "<b>Commands</b>\n"
+            "/start — start\n"
+            "/help — this help\n"
+            "/cancel — cancel the current download\n\n"
+            "If the video is larger than 50 MB, Telegram will reject the file. Choose a lower quality."
+        ),
+        "btn_help": "How to use",
+        "btn_cancel": "Cancel",
+        "btn_audio": "Audio only",
+        "btn_download_post": "Download post",
+        "need_link": "Send a link to a video or post. Example: https://www.tiktok.com/...",
+        "cooldown": "Wait {seconds} more sec. Links can be sent once every 5 seconds.",
+        "busy": "Wait for the current download to finish or tap /cancel.",
+        "looking": "Checking the link…",
+        "choose_quality": (
+            "<b>{title}</b>\n"
+            "{meta}"
+            "Choose quality before receiving the video:"
+        ),
+        "meta_line": "{platform} · {duration}\n\n",
+        "gallery_ready": (
+            "<b>{title}</b>\n"
+            "{platform} · files: {count}\n\n"
+            "Tap the button to receive the post."
+        ),
+        "downloading": "Downloading: <b>{quality}</b>\n{bar} {percent}%",
+        "sending": "Sending the file…",
+        "done": "Done.",
+        "cancelled": "Download cancelled.",
+        "expired": "This quality choice has expired. Send the link again.",
+        "too_large": (
+            "The file is larger than 50 MB, Telegram cannot accept it.\n"
+            "Choose a lower quality or Audio only."
+        ),
+        "too_long": "The video is longer than 60 minutes. The bot does not download such files.",
+        "live": "Live streams cannot be downloaded. Send a link to a finished video.",
+        "playlist": "This is a playlist. Send a link to a single video.",
+        "private": "This post is private or requires login. It cannot be downloaded.",
+        "youtube_blocked": (
+            "YouTube did not give this video to the bot server.\n"
+            "Try another link or try again later."
+        ),
+        "unsupported": "Could not open this link. Make sure the post is public and the link is complete.",
+        "failed": "Download failed. Try another link or a lower quality.",
+        "no_audio": "This video has no audio track. Choose a video quality.",
+        "bad_url": "Need a regular link that starts with http:// or https://.",
+        "stats_denied": "This command is for the administrator only.",
+        "admin_claimed": "You are now the administrator of this bot. Stats: /stats",
+    },
+}
+
+
+def resolve_lang(language_code: str | None) -> str:
+    if language_code and language_code.lower().startswith("en"):
+        return "en"
+    return "ru"
+
+
+def t(key: str, lang: str, **kwargs: Any) -> str:
+    pack = TEXTS.get(lang) or TEXTS["ru"]
+    template = pack.get(key) or TEXTS["ru"][key]
+    return template.format(**kwargs)
