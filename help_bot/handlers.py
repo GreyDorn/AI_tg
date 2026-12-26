@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from help_bot import api, keyboards, store, texts
+from help_bot import api, keyboards, store, subscription, texts
 
 logger = logging.getLogger(__name__)
 
@@ -221,17 +221,55 @@ async def _handle_choice(profile: store.Profile, payload: str) -> None:
     await _show_menu(profile.user_id, texts.UNKNOWN)
 
 
+async def _ask_subscribe(user_id: int, *, check_failed: bool = False) -> None:
+    text = texts.SUBSCRIBE_CHECK_FAILED if check_failed else texts.SUBSCRIBE
+    await _reply(user_id, text, keyboards.subscribe_keyboard())
+
+
+async def _allow_dialog(user_id: int) -> bool:
+    status = await subscription.is_subscribed(user_id)
+    if status is True:
+        return True
+    await _ask_subscribe(user_id, check_failed=status is None)
+    return False
+
+
+def _extract_bot_added(update: dict) -> dict | None:
+    if update.get("update_type") != "bot_added":
+        return None
+    chat = update.get("chat")
+    return chat if isinstance(chat, dict) else update
+
+
 async def process_update(update: dict) -> None:
+    added = _extract_bot_added(update)
+    if added is not None:
+        chat_id = added.get("chat_id") or update.get("chat_id")
+        if chat_id is None:
+            return
+        chat = added if subscription.channel_matches(added) else await api.get_chat(int(chat_id))
+        if chat and subscription.channel_matches(chat):
+            subscription.remember_chat_id(int(chat_id))
+            logger.info("Бот добавлен в канал подписки, chat_id=%s", chat_id)
+        return
+
     started = _extract_bot_started(update)
     if started is not None:
         await store.get_or_create(started.user_id)
-        await _show_menu(started.user_id)
+        if await _allow_dialog(started.user_id):
+            await _show_menu(started.user_id)
         return
 
     callback_id, payload, callback_user = _extract_callback(update)
     if callback_id and callback_user is not None:
         profile = await store.get_or_create(callback_user.user_id)
         await api.answer_callback(callback_id)
+        if payload == "sub:check":
+            if await _allow_dialog(profile.user_id):
+                await _show_menu(profile.user_id)
+            return
+        if not await _allow_dialog(profile.user_id):
+            return
         if not payload:
             await _show_menu(profile.user_id)
             return
@@ -246,6 +284,8 @@ async def process_update(update: dict) -> None:
         return
 
     profile = await store.get_or_create(person.user_id)
+    if not await _allow_dialog(person.user_id):
+        return
     command = text.split()[0].lower() if text else ""
     if command in ("/start", "/help", "начать"):
         profile.waiting = ""

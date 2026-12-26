@@ -22,6 +22,15 @@ def _clip(text: str, payload: str) -> dict:
     return {"type": "clipboard", "text": text, "payload": payload}
 
 
+def subscribe_keyboard() -> list[dict]:
+    from help_bot.subscription import channel_link
+
+    return inline_keyboard([
+        [_link("Открыть канал", channel_link())],
+        [_cb("Я подписался", "sub:check")],
+    ])
+
+
 def menu_keyboard() -> list[dict]:
     return inline_keyboard([
         [_cb("Составить план", "menu:plan")],

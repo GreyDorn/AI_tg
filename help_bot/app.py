@@ -16,7 +16,7 @@ from config import (
     HELP_MAX_WEBHOOK_SECRET,
     HELP_MAX_WEBHOOK_URL,
 )
-from help_bot import api, store
+from help_bot import api, store, subscription
 from help_bot.handlers import process_update
 
 logging.basicConfig(
@@ -146,6 +146,7 @@ async def main() -> None:
     await store.init_db()
     me = await api.get_me()
     logger.info("Бот MAX: %s (@%s)", me.get("name"), me.get("username"))
+    await subscription.ensure_bot_can_check()
 
     try:
         if HELP_MAX_WEBHOOK_URL:

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import json
 from typing import Any
+from urllib.parse import quote
 
 import aiohttp
 
@@ -53,7 +55,7 @@ async def get_updates(marker: int | None, timeout: int = 30) -> dict[str, Any]:
     params: dict[str, Any] = {
         "timeout": timeout,
         "limit": 100,
-        "types": "message_created,message_callback,bot_started",
+        "types": "message_created,message_callback,bot_started,bot_added",
     }
     if marker is not None:
         params["marker"] = marker
@@ -121,10 +123,82 @@ async def answer_callback(
             logger.error("POST /answers %s: %s", resp.status, (await resp.text())[:500])
 
 
+async def get_chat(chat_id: int) -> dict[str, Any] | None:
+    session = await get_session()
+    async with session.get(
+        f"{HELP_MAX_API_URL}/chats/{chat_id}",
+        headers=_headers(),
+        timeout=aiohttp.ClientTimeout(total=15),
+    ) as resp:
+        if resp.ok:
+            data = await resp.json()
+            return data if isinstance(data, dict) else None
+        logger.error("GET /chats/%s %s: %s", chat_id, resp.status, (await resp.text())[:500])
+        return None
+
+
+async def get_chat_by_link(chat_link: str) -> dict[str, Any] | None:
+    session = await get_session()
+    async with session.get(
+        f"{HELP_MAX_API_URL}/chats/{quote(chat_link, safe='@')}",
+        headers=_headers(),
+        timeout=aiohttp.ClientTimeout(total=15),
+    ) as resp:
+        if resp.ok:
+            data = await resp.json()
+            return data if isinstance(data, dict) else None
+        logger.info("GET /chats/%s %s: %s", chat_link, resp.status, (await resp.text())[:300])
+        return None
+
+
+async def get_chat_member(chat_id: int, user_id: int) -> dict[str, Any] | None:
+    """Return member dict if the user is in the chat, otherwise None.
+
+    Raises RuntimeError if the bot cannot check membership.
+    """
+    session = await get_session()
+    async with session.get(
+        f"{HELP_MAX_API_URL}/chats/{chat_id}/members",
+        headers=_headers(),
+        params={"user_ids": str(user_id)},
+        timeout=aiohttp.ClientTimeout(total=15),
+    ) as resp:
+        text = await resp.text()
+        if resp.status in (403, 404):
+            raise RuntimeError(f"cannot check channel members: {resp.status} {text[:300]}")
+        if not resp.ok:
+            raise RuntimeError(f"members request failed: {resp.status} {text[:300]}")
+        try:
+            data = json.loads(text)
+        except Exception as exc:
+            raise RuntimeError(f"invalid members response: {text[:300]}") from exc
+        members = data.get("members") if isinstance(data, dict) else None
+        if not isinstance(members, list):
+            return None
+        for member in members:
+            if isinstance(member, dict) and int(member.get("user_id") or 0) == user_id:
+                return member
+        return None
+
+
+async def get_bot_membership(chat_id: int) -> dict[str, Any] | None:
+    session = await get_session()
+    async with session.get(
+        f"{HELP_MAX_API_URL}/chats/{chat_id}/members/me",
+        headers=_headers(),
+        timeout=aiohttp.ClientTimeout(total=15),
+    ) as resp:
+        if resp.ok:
+            data = await resp.json()
+            return data if isinstance(data, dict) else None
+        logger.error("GET /chats/%s/members/me %s: %s", chat_id, resp.status, (await resp.text())[:500])
+        return None
+
+
 async def register_webhook(url: str, secret: str = "") -> dict[str, Any]:
     body: dict[str, Any] = {
         "url": url,
-        "update_types": ["message_created", "message_callback", "bot_started"],
+        "update_types": ["message_created", "message_callback", "bot_started", "bot_added"],
     }
     if secret:
         body["secret"] = secret

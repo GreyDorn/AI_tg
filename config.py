@@ -275,6 +275,8 @@ HELP_MAX_WEBHOOK_SECRET: str = os.getenv("HELP_MAX_WEBHOOK_SECRET", "")
 HELP_MAX_WEBHOOK_URL: str = os.getenv("HELP_MAX_WEBHOOK_URL", "")
 HELP_MAX_BOT_PORT: int = int(os.getenv("HELP_MAX_BOT_PORT", "8091"))
 HELP_BOT_DB: str = os.getenv("HELP_BOT_DB", "help_bot.db")
+HELP_REQUIRED_CHANNEL: str = os.getenv("HELP_REQUIRED_CHANNEL", "rabotavahtoi").strip().lstrip("@")
+HELP_REQUIRED_CHANNEL_ID: int = int(os.getenv("HELP_REQUIRED_CHANNEL_ID", "0"))
 
 # Growth automation
 DAILY_REMINDER_ENABLED: bool = os.getenv("DAILY_REMINDER_ENABLED", "true").lower() in ("1", "true", "yes")
