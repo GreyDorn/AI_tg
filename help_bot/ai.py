@@ -21,6 +21,8 @@ SYSTEM_PROMPT = """Ты бот «Домой». Помогаешь человек
 
 Правила:
 - Не выдумывай цены, расписание, свободные места, адреса и телефоны.
+- Не называй цены жилья и билетов. Если человек сам назвал сумму, можно повторить только её.
+- Не используй звёздочки, решётки и другую разметку. Пиши обычным текстом.
 - Если нужны цены или расписание, скажи открыть поиск. Ссылки бери только из данных ниже.
 - Можно называть только эти телефоны: 112; трудовая инспекция 8 800 707-88-41; единый контакт-центр 8 800 100-00-01.
 - Ты не юрист и не врач. Не обещай, что человек выиграет спор или получит деньги.
@@ -92,7 +94,7 @@ def _messages(profile: Profile, history: list[tuple[str, str]], user_text: str) 
 
 
 def _clean_answer(text: str) -> str:
-    answer = (text or "").strip()
+    answer = (text or "").replace("**", "").replace("__", "").strip()
     if len(answer) > _MAX_ANSWER:
         answer = answer[:_MAX_ANSWER].rstrip() + "…"
     return answer
@@ -103,7 +105,7 @@ async def _openai_chat(url: str, api_key: str, model: str, messages: list[dict[s
         "model": model,
         "messages": messages,
         "temperature": 0.3,
-        "max_tokens": 800,
+        "max_tokens": 1600,
     }
     if extra:
         payload.update(extra)
@@ -142,7 +144,7 @@ async def _gemini_chat(messages: list[dict[str, str]]) -> str:
         config=types.GenerateContentConfig(
             system_instruction=system,
             temperature=0.3,
-            max_output_tokens=800,
+            max_output_tokens=1600,
         ),
     )
     answer = _clean_answer(response.text or "")
