@@ -9,7 +9,7 @@ from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
-from help_bot import keyboards, store, subscription, texts
+from help_bot import keyboards, store, subscription, texts, voice
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -244,17 +244,12 @@ async def on_choice(callback: CallbackQuery, bot: Bot) -> None:
     await _handle_choice(send, profile, callback.data)
 
 
-@router.message(F.text)
-async def on_text(message: Message, bot: Bot) -> None:
-    if message.from_user is None or not message.text:
+async def _handle_user_text(message: Message, text: str) -> None:
+    if message.from_user is None:
         return
     send = _sender_from_message(message)
-    if not await _allow_dialog(bot, message.from_user.id, send):
-        return
-
     profile = await store.get_or_create(message.from_user.id)
-    text = message.text.strip()
-    command = text.split()[0].lower()
+    command = text.split()[0].lower() if text else ""
     if command in ("/menu", "меню"):
         profile.waiting = ""
         await store.save(profile)
@@ -271,3 +266,49 @@ async def on_text(message: Message, bot: Bot) -> None:
         await _handle_menu(send, profile, action)
         return
     await _show_menu(send, texts.UNKNOWN)
+
+
+@router.message(F.text)
+async def on_text(message: Message, bot: Bot) -> None:
+    if message.from_user is None or not message.text:
+        return
+    send = _sender_from_message(message)
+    if not await _allow_dialog(bot, message.from_user.id, send):
+        return
+    await _handle_user_text(message, message.text.strip())
+
+
+@router.message(F.voice | F.audio)
+async def on_voice(message: Message, bot: Bot) -> None:
+    if message.from_user is None:
+        return
+    send = _sender_from_message(message)
+    if not await _allow_dialog(bot, message.from_user.id, send):
+        return
+
+    media = message.voice or message.audio
+    if media is None:
+        return
+    if voice.voice_too_long(media.duration):
+        await send(texts.VOICE_TOO_LONG, keyboards.menu_keyboard())
+        return
+
+    await send(texts.VOICE_LISTENING, None)
+    try:
+        file = await bot.get_file(media.file_id)
+        if not file.file_path:
+            raise RuntimeError("empty file path")
+        buffer = await bot.download_file(file.file_path)
+        audio = buffer.read() if buffer is not None else b""
+        text = await voice.transcribe_ogg(audio)
+    except Exception:
+        logger.exception("Не удалось распознать голосовое")
+        await send(texts.VOICE_FAILED, keyboards.menu_keyboard())
+        return
+
+    if not text:
+        await send(texts.VOICE_EMPTY, keyboards.menu_keyboard())
+        return
+
+    await send(f"Я услышал: {text}", None)
+    await _handle_user_text(message, text)
