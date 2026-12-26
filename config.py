@@ -268,6 +268,14 @@ MAX_BOT_PORT: int = int(os.getenv("MAX_BOT_PORT", "8090"))
 MAX_ADMIN_ID: int = int(os.getenv("MAX_ADMIN_ID", "0"))
 LLM_GATEWAY_URL: str = os.getenv("LLM_GATEWAY_URL", "")
 
+# MAX help bot «Домой» (отдельный токен, не путать с MAX_BOT_TOKEN)
+HELP_MAX_BOT_TOKEN: str = os.getenv("HELP_MAX_BOT_TOKEN", "")
+HELP_MAX_API_URL: str = os.getenv("HELP_MAX_API_URL", "https://platform-api2.max.ru")
+HELP_MAX_WEBHOOK_SECRET: str = os.getenv("HELP_MAX_WEBHOOK_SECRET", "")
+HELP_MAX_WEBHOOK_URL: str = os.getenv("HELP_MAX_WEBHOOK_URL", "")
+HELP_MAX_BOT_PORT: int = int(os.getenv("HELP_MAX_BOT_PORT", "8091"))
+HELP_BOT_DB: str = os.getenv("HELP_BOT_DB", "help_bot.db")
+
 # Growth automation
 DAILY_REMINDER_ENABLED: bool = os.getenv("DAILY_REMINDER_ENABLED", "true").lower() in ("1", "true", "yes")
 DAILY_REMINDER_HOUR_UTC: int = int(os.getenv("DAILY_REMINDER_HOUR_UTC", "9"))
