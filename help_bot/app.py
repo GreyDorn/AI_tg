@@ -11,7 +11,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 
 from config import HELP_BOT_TOKEN
-from help_bot import store, subscription
+from help_bot import ai, store, subscription
 from help_bot.handlers import router
 
 logging.basicConfig(
@@ -31,6 +31,10 @@ async def main() -> None:
     me = await bot.get_me()
     logger.info("Бот Telegram: %s (@%s)", me.full_name, me.username)
     await subscription.ensure_bot_can_check(bot)
+    if ai.is_configured():
+        logger.info("Нейросеть подключена: %s", ai.provider_name())
+    else:
+        logger.warning("Нейросеть не подключена: в .env нет ключа Groq, Gemini, OpenRouter или DeepSeek")
 
     dp = Dispatcher()
     dp.include_router(router)

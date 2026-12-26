@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
+from html import escape
 
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
-from help_bot import keyboards, store, subscription, texts, voice
+from help_bot import ai, keyboards, store, subscription, texts, voice
 
 logger = logging.getLogger(__name__)
 router = Router()
@@ -38,8 +39,12 @@ def _sender_from_callback(callback: CallbackQuery) -> Send:
     return send
 
 
+def _welcome() -> str:
+    return texts.WELCOME_AI if ai.is_configured() else texts.WELCOME
+
+
 async def _show_menu(send: Send, extra: str = "") -> None:
-    text = texts.WELCOME if not extra else extra
+    text = _welcome() if not extra else extra
     await send(text, keyboards.menu_keyboard())
 
 
@@ -261,11 +266,44 @@ async def _handle_user_text(message: Message, text: str) -> None:
     if await _handle_waiting(send, profile, text):
         return
 
+    if ai.is_configured():
+        await _answer_with_ai(message, profile, text)
+        return
+
     action = _keyword_action(text)
     if action:
         await _handle_menu(send, profile, action)
         return
     await _show_menu(send, texts.UNKNOWN)
+
+
+async def _answer_with_ai(message: Message, profile: store.Profile, text: str) -> None:
+    send = _sender_from_message(message)
+    notice = await message.answer(texts.AI_THINKING)
+    history = await store.recent_chat(profile.user_id)
+    try:
+        answer = await ai.reply(profile, history, text)
+    except Exception:
+        logger.exception("Нейросеть не ответила")
+        await _delete_notice(notice)
+        action = _keyword_action(text)
+        if action:
+            await _handle_menu(send, profile, action)
+            return
+        await send(texts.AI_FAILED, keyboards.menu_keyboard())
+        return
+
+    await store.add_chat(profile.user_id, "user", text)
+    await store.add_chat(profile.user_id, "assistant", answer)
+    await _delete_notice(notice)
+    await send(escape(answer), keyboards.menu_keyboard())
+
+
+async def _delete_notice(notice: Message) -> None:
+    try:
+        await notice.delete()
+    except Exception:
+        logger.debug("Не удалось удалить служебное сообщение", exc_info=True)
 
 
 @router.message(F.text)

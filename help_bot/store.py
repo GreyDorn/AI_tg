@@ -20,6 +20,17 @@ CREATE TABLE IF NOT EXISTS profiles (
 )
 """
 
+_CHAT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL
+)
+"""
+
+_HISTORY_LIMIT = 8
+
 
 @dataclass
 class Profile:
@@ -39,6 +50,7 @@ class Profile:
 async def init_db() -> None:
     async with aiosqlite.connect(HELP_BOT_DB) as db:
         await db.execute(_SCHEMA)
+        await db.execute(_CHAT_SCHEMA)
         await db.commit()
 
 
@@ -98,3 +110,44 @@ async def save(profile: Profile) -> None:
             ),
         )
         await db.commit()
+
+
+async def add_chat(user_id: int, role: str, content: str) -> None:
+    text = content.strip()
+    if not text:
+        return
+    async with aiosqlite.connect(HELP_BOT_DB) as db:
+        await db.execute(
+            "INSERT INTO chat_messages (user_id, role, content) VALUES (?, ?, ?)",
+            (user_id, role, text[:2000]),
+        )
+        await db.execute(
+            """
+            DELETE FROM chat_messages
+            WHERE user_id = ?
+              AND id NOT IN (
+                  SELECT id FROM chat_messages
+                  WHERE user_id = ?
+                  ORDER BY id DESC
+                  LIMIT ?
+              )
+            """,
+            (user_id, user_id, _HISTORY_LIMIT),
+        )
+        await db.commit()
+
+
+async def recent_chat(user_id: int) -> list[tuple[str, str]]:
+    async with aiosqlite.connect(HELP_BOT_DB) as db:
+        cursor = await db.execute(
+            """
+            SELECT role, content FROM chat_messages
+            WHERE user_id = ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (user_id, _HISTORY_LIMIT),
+        )
+        rows = await cursor.fetchall()
+    rows.reverse()
+    return [(str(role), str(content)) for role, content in rows]
