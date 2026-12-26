@@ -236,6 +236,47 @@ def _filesize(fmt: dict[str, Any], duration: int | None) -> int | None:
     return None
 
 
+def _too_big_for_telegram(size: int | None) -> bool:
+    return bool(size and size > TELEGRAM_FILE_LIMIT)
+
+
+def _combined_size(
+    video: dict[str, Any],
+    audio: dict[str, Any] | None,
+    duration: int | None,
+) -> int | None:
+    size = _filesize(video, duration)
+    if _has_audio(video) or audio is None:
+        return size
+    audio_size = _filesize(audio, duration)
+    if size and audio_size:
+        return size + audio_size
+    return size
+
+
+def _pick_video_for_telegram(
+    formats: list[dict[str, Any]],
+    audio: dict[str, Any] | None,
+    duration: int | None,
+) -> dict[str, Any] | None:
+    fitting: list[dict[str, Any]] = []
+    for fmt in formats:
+        size = _combined_size(fmt, audio, duration)
+        if not _too_big_for_telegram(size):
+            fitting.append(fmt)
+    if not fitting:
+        return None
+
+    def score(fmt: dict[str, Any]) -> tuple[int, int, int, float, int]:
+        known = 1 if fmt.get("filesize") or fmt.get("filesize_approx") else 0
+        h264, tbr, size = _video_score(fmt)
+        protocol = str(fmt.get("protocol") or "")
+        https = 1 if protocol in {"https", "http"} else 0
+        return (known, h264, https, tbr, size)
+
+    return max(fitting, key=score)
+
+
 def _video_score(fmt: dict[str, Any]) -> tuple[int, float, int]:
     vcodec = str(fmt.get("vcodec") or "").lower()
     h264 = 1 if vcodec.startswith(("avc", "h264")) else 0
@@ -244,11 +285,14 @@ def _video_score(fmt: dict[str, Any]) -> tuple[int, float, int]:
     return (h264, tbr, size)
 
 
-def _audio_score(fmt: dict[str, Any]) -> tuple[int, float]:
+def _audio_score(fmt: dict[str, Any]) -> tuple[int, int, float, float]:
     acodec = str(fmt.get("acodec") or "").lower()
     aac = 1 if ("mp4a" in acodec or "aac" in acodec) else 0
     abr = float(fmt.get("abr") or fmt.get("tbr") or 0)
-    return (aac, abr)
+    # Обычные ~128 кбит/с, иначе тяжёлая дорожка съедает лимит Telegram в 50 МБ.
+    reasonable = 1 if 0 < abr <= 160 else 0
+    closeness = -abs(abr - 128) if abr else -999.0
+    return (aac, reasonable, closeness, abr)
 
 
 def _is_image_entry(info: dict[str, Any]) -> bool:
@@ -265,9 +309,14 @@ def _is_image_entry(info: dict[str, Any]) -> bool:
     return False
 
 
-def _pick_best_audio(formats: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _pick_best_audio(
+    formats: list[dict[str, Any]],
+    duration: int | None = None,
+) -> dict[str, Any] | None:
     audio_only = [fmt for fmt in formats if _has_audio(fmt) and not _has_video(fmt)]
     pool = audio_only or [fmt for fmt in formats if _has_audio(fmt)]
+    fitting = [fmt for fmt in pool if not _too_big_for_telegram(_filesize(fmt, duration))]
+    pool = fitting or pool
     if not pool:
         return None
     return max(pool, key=_audio_score)
@@ -282,7 +331,7 @@ def _build_qualities(info: dict[str, Any]) -> list[QualityOption]:
         duration_int = None
 
     video_formats = [fmt for fmt in formats if _has_video(fmt)]
-    best_audio = _pick_best_audio(formats)
+    best_audio = _pick_best_audio(formats, duration_int)
     grouped: dict[int, list[dict[str, Any]]] = {}
     unknown_video: list[dict[str, Any]] = []
 
@@ -294,52 +343,62 @@ def _build_qualities(info: dict[str, Any]) -> list[QualityOption]:
             unknown_video.append(fmt)
 
     options: list[QualityOption] = []
-    for px in sorted(grouped.keys(), reverse=True)[:6]:
-        best_video = max(grouped[px], key=_video_score)
+    # Сначала отбрасываем качество, которое не влезет в Telegram, и только потом берём до 6 кнопок.
+    for px in sorted(grouped.keys(), reverse=True):
+        best_video = _pick_video_for_telegram(grouped[px], best_audio, duration_int)
+        if best_video is None:
+            continue
         video_id = str(best_video["format_id"])
-        size = _filesize(best_video, duration_int)
+        size = _combined_size(best_video, best_audio, duration_int)
         if _has_audio(best_video):
             selector = video_id
         elif best_audio:
             selector = f"{video_id}+{best_audio['format_id']}"
-            audio_size = _filesize(best_audio, duration_int)
-            if size and audio_size:
-                size += audio_size
         else:
             selector = f"{video_id}+bestaudio/best"
-        label = f"{px}p{_fmt_size(size)}"
-        if size and size > TELEGRAM_FILE_LIMIT:
-            label += " · большой файл"
         options.append(
             QualityOption(
                 key=str(px),
-                label=label,
+                label=f"{px}p{_fmt_size(size)}",
                 format_selector=selector,
                 kind="video",
                 filesize=size,
                 height=px,
             )
         )
+        if len(options) >= 6:
+            break
 
-    if not options and (unknown_video or info.get("url") or formats):
-        best = max(unknown_video, key=_video_score) if unknown_video else None
+    if not options and not grouped:
+        best = (
+            _pick_video_for_telegram(unknown_video, best_audio, duration_int)
+            if unknown_video
+            else None
+        )
         if best:
             selector = str(best["format_id"])
             if not _has_audio(best):
                 selector = f"{selector}+bestaudio/best"
-            size = _filesize(best, duration_int)
-        else:
-            selector = "best"
-            size = None
-        options.append(
-            QualityOption(
-                key="best",
-                label=f"Лучшее качество{_fmt_size(size)}",
-                format_selector=selector,
-                kind="video",
-                filesize=size,
+            size = _combined_size(best, best_audio, duration_int)
+            options.append(
+                QualityOption(
+                    key="best",
+                    label=f"Лучшее качество{_fmt_size(size)}",
+                    format_selector=selector,
+                    kind="video",
+                    filesize=size,
+                )
             )
-        )
+        elif not unknown_video and (info.get("url") or formats):
+            options.append(
+                QualityOption(
+                    key="best",
+                    label="Лучшее качество",
+                    format_selector="best",
+                    kind="video",
+                    filesize=None,
+                )
+            )
 
     # Готовый mp4 без высоты: его можно сразу отдать в Telegram, без долгой перекодировки.
     progressive = [
@@ -347,27 +406,38 @@ def _build_qualities(info: dict[str, Any]) -> list[QualityOption]:
         for fmt in formats
         if _is_progressive(fmt) and not _quality_px(fmt)
     ]
-    if progressive and options:
+    if progressive:
         best_ready = progressive[0]
         size = _filesize(best_ready, duration_int)
-        options.insert(
-            0,
-            QualityOption(
-                key="ready",
-                label=f"ready{_fmt_size(size)}",
-                format_selector=str(best_ready["format_id"]),
-                kind="video",
-                filesize=size,
-            ),
-        )
+        if not _too_big_for_telegram(size):
+            options.insert(
+                0,
+                QualityOption(
+                    key="ready",
+                    label=f"ready{_fmt_size(size)}",
+                    format_selector=str(best_ready["format_id"]),
+                    kind="video",
+                    filesize=size,
+                ),
+            )
 
-    if options:
-        audio_size = _filesize(best_audio, duration_int) if best_audio else None
+    audio_size = _filesize(best_audio, duration_int) if best_audio else None
+    if options and not _too_big_for_telegram(audio_size):
         options.append(
             QualityOption(
                 key="audio",
                 label=f"audio{_fmt_size(audio_size)}",
                 format_selector=str(best_audio["format_id"]) if best_audio else "bestaudio/best",
+                kind="audio",
+                filesize=audio_size,
+            )
+        )
+    elif not options and best_audio and not _too_big_for_telegram(audio_size):
+        options.append(
+            QualityOption(
+                key="audio",
+                label=f"audio{_fmt_size(audio_size)}",
+                format_selector=str(best_audio["format_id"]),
                 kind="audio",
                 filesize=audio_size,
             )
@@ -457,6 +527,8 @@ def _normalize_info(url: str, raw: dict[str, Any]) -> MediaInfo:
 
     qualities = _build_qualities(raw)
     if not qualities:
+        if raw.get("formats"):
+            raise MediaError("too_large")
         raise MediaError("unsupported")
     media_type = "audio" if all(item.kind == "audio" for item in qualities) else "video"
     return MediaInfo(
@@ -484,7 +556,7 @@ def _youtube_fallback_info(url: str, data: dict[str, Any]) -> MediaInfo:
         for item in build_fallback_qualities(data)
     ]
     if not qualities:
-        raise MediaError("unsupported")
+        raise MediaError("too_large")
     duration = data.get("duration")
     try:
         duration_int = int(duration) if duration else None

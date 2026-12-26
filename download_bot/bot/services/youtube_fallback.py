@@ -99,9 +99,8 @@ def build_fallback_qualities(data: dict[str, Any]) -> list[dict[str, Any]]:
             size = int(filesize) if filesize else None
         except (TypeError, ValueError):
             size = None
-        # Размер от сервиса часто приблизительный, поэтому кнопку не прячем.
-        if size and size > MAX_DOWNLOAD_BYTES:
-            size = None
+        if size and size > TELEGRAM_FILE_LIMIT:
+            continue
         height = int(key) if key.isdigit() else None
         if media_type == "audio" or key == "audio":
             options.append(
@@ -115,13 +114,10 @@ def build_fallback_qualities(data: dict[str, Any]) -> list[dict[str, Any]]:
             )
         else:
             pretty = f"{height}p" if height else label
-            text = f"{pretty}{_fmt_size(size)}"
-            if size and size > TELEGRAM_FILE_LIMIT:
-                text += " · большой файл"
             options.append(
                 {
                     "key": key,
-                    "label": text,
+                    "label": f"{pretty}{_fmt_size(size)}",
                     "kind": "video",
                     "filesize": size,
                     "height": height,

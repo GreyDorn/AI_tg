@@ -24,7 +24,7 @@ TEXTS: dict[str, dict[str, str]] = {
             "/cancel — отменить текущую загрузку\n\n"
             "Звезда отмечает рекомендуемый вариант.\n"
             "Пока файл не скачался, новую ссылку бот не принимает.\n"
-            "Если ролик больше 50 МБ, Telegram не примет файл. Тогда выберите качество пониже."
+            "Бот показывает только то качество, которое помещается в 50 МБ."
         ),
         "btn_help": "Как пользоваться",
         "btn_cancel": "Отмена",
@@ -93,7 +93,7 @@ TEXTS: dict[str, dict[str, str]] = {
             "/cancel — cancel the current download\n\n"
             "The star marks the recommended option.\n"
             "The bot will not accept a new link until the current file is downloaded.\n"
-            "If the video is larger than 50 MB, Telegram will reject the file. Choose a lower quality."
+            "The bot shows only the quality that fits into 50 MB."
         ),
         "btn_help": "How to use",
         "btn_cancel": "Cancel",
