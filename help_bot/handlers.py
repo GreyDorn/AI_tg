@@ -115,7 +115,7 @@ async def _handle_waiting(send: Send, profile: store.Profile, text: str) -> bool
     if profile.waiting == "city_now":
         city = _clean_city(text)
         if len(city) < 2:
-            await send("Напишите название города текстом.", None)
+            await send("Напишите или скажите название города.", None)
             return True
         profile.current_city = city
         profile.waiting = "city_home"
@@ -126,7 +126,7 @@ async def _handle_waiting(send: Send, profile: store.Profile, text: str) -> bool
     if profile.waiting == "city_home":
         city = _clean_city(text)
         if len(city) < 2:
-            await send("Напишите город, куда нужно вернуться.", None)
+            await send("Напишите или скажите город, куда нужно вернуться.", None)
             return True
         profile.home_city = city
         profile.waiting = "budget"
