@@ -17,6 +17,9 @@ DOWNLOAD_DIR: Path = BASE_DIR / "downloads"
 # Пользователь может прислать новую ссылку не чаще, чем раз в 5 секунд
 LINK_COOLDOWN_SECONDS: int = 5
 
+# YouTube сначала решает JS-проверку. На сервере это часто занимает больше 25 секунд.
+YOUTUBE_EXTRACT_TIMEOUT_SECONDS: int = 90
+
 # Сколько живёт выбор качества после проверки ссылки
 JOB_TTL_SECONDS: int = 15 * 60
 
