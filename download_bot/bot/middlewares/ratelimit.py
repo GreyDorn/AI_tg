@@ -1,20 +1,16 @@
-import time
 from typing import Any, Awaitable, Callable
 
 from aiogram import BaseMiddleware
 from aiogram.types import Message, TelegramObject
 
-from bot.i18n import t
+from bot.i18n import cooldown_text
+from bot.services.cooldown import cooldown
 from bot.services.jobs import jobs
 from bot.services.urls import extract_url
-from config import LINK_COOLDOWN_SECONDS
 
 
 class LinkRateLimitMiddleware(BaseMiddleware):
     """Новую ссылку можно прислать не чаще одного раза в 5 секунд."""
-
-    def __init__(self) -> None:
-        self._last_link_at: dict[int, float] = {}
 
     async def __call__(
         self,
@@ -34,14 +30,10 @@ class LinkRateLimitMiddleware(BaseMiddleware):
         if jobs.is_occupied(tg_user.id):
             return await handler(event, data)
 
-        now = time.monotonic()
-        last = self._last_link_at.get(tg_user.id, 0.0)
-        elapsed = now - last
-        if elapsed < LINK_COOLDOWN_SECONDS:
-            wait_seconds = max(1, int(LINK_COOLDOWN_SECONDS - elapsed + 0.999))
+        left = cooldown.remaining(tg_user.id)
+        if left > 0:
             lang = data.get("lang", "ru")
-            await message.answer(t("cooldown", lang, seconds=wait_seconds))
+            await message.answer(cooldown_text(lang, left))
             return None
 
-        self._last_link_at[tg_user.id] = now
         return await handler(event, data)

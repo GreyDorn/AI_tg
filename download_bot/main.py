@@ -12,6 +12,7 @@ from aiogram.types import BotCommand
 from bot.handlers import admin, download, start
 from bot.middlewares.ratelimit import LinkRateLimitMiddleware
 from bot.middlewares.user import UserMiddleware
+from bot.services.daily_report import daily_report_loop
 from bot.services.downloader import cleanup_old_downloads
 from config import BOT_TOKEN, DOWNLOAD_DIR
 from db.database import db
@@ -75,11 +76,12 @@ async def main() -> None:
     )
     await bot.set_my_description(
         "Скачивайте ролики и посты из YouTube, Instagram, TikTok и других соцсетей. "
-        "Пришлите ссылку и выберите качество."
+        "Пришлите ссылку и получите видео."
     )
     await bot.set_my_short_description("Скачать видео из соцсетей по ссылке")
 
     asyncio.create_task(_cleanup_loop())
+    asyncio.create_task(daily_report_loop(bot))
     me = await bot.get_me()
     logger.info("Бот @%s запущен", me.username)
     try:

@@ -76,12 +76,33 @@ class Database:
                 PRIMARY KEY (url, quality)
             );
 
+            CREATE TABLE IF NOT EXISTS sent_media (
+                url TEXT PRIMARY KEY,
+                file_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                title TEXT,
+                duration INTEGER,
+                width INTEGER,
+                height INTEGER,
+                file_size INTEGER,
+                created_at TEXT NOT NULL
+            );
+
             CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at);
             CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type);
             CREATE INDEX IF NOT EXISTS idx_users_last_seen ON users(last_seen);
             """
         )
         await self._conn.commit()
+        await self._ensure_column("events", "url", "TEXT")
+        await self._ensure_column("events", "error", "TEXT")
+
+    async def _ensure_column(self, table: str, column: str, definition: str) -> None:
+        async with self.conn.execute(f"PRAGMA table_info({table})") as cursor:
+            columns = {str(row["name"]) for row in await cursor.fetchall()}
+        if column not in columns:
+            await self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            await self.conn.commit()
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -151,15 +172,32 @@ class Database:
         platform: str | None = None,
         quality: str | None = None,
         file_size: int | None = None,
+        url: str | None = None,
+        error: str | None = None,
     ) -> None:
         await self.conn.execute(
             """
-            INSERT INTO events(user_id, event_type, platform, quality, file_size, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO events(user_id, event_type, platform, quality, file_size, url, error, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (user_id, event_type, platform, quality, file_size, _iso(utcnow())),
+            (user_id, event_type, platform, quality, file_size, url, error, _iso(utcnow())),
         )
         await self.conn.commit()
+
+    async def get_failed_links(self, days: int = 1, limit: int = 20) -> list[tuple[str, str, str]]:
+        since = _iso(utcnow() - timedelta(days=days))
+        async with self.conn.execute(
+            """
+            SELECT COALESCE(url, ''), COALESCE(platform, ''), COALESCE(error, 'failed')
+            FROM events
+            WHERE event_type = 'download_fail' AND created_at >= ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (since, limit),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [(str(row[0]), str(row[1]), str(row[2])) for row in rows]
 
     async def remember_oversized(
         self,
@@ -186,6 +224,62 @@ class Database:
         ) as cursor:
             rows = await cursor.fetchall()
         return {str(row["quality"]) for row in rows}
+
+    async def remember_sent_media(
+        self,
+        url: str,
+        file_id: str,
+        kind: str,
+        title: str | None = None,
+        duration: int | None = None,
+        width: int | None = None,
+        height: int | None = None,
+        file_size: int | None = None,
+    ) -> None:
+        await self.conn.execute(
+            """
+            INSERT INTO sent_media(
+                url, file_id, kind, title, duration, width, height, file_size, created_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(url) DO UPDATE SET
+                file_id = excluded.file_id,
+                kind = excluded.kind,
+                title = excluded.title,
+                duration = excluded.duration,
+                width = excluded.width,
+                height = excluded.height,
+                file_size = excluded.file_size,
+                created_at = excluded.created_at
+            """,
+            (url, file_id, kind, title, duration, width, height, file_size, _iso(utcnow())),
+        )
+        await self.conn.commit()
+
+    async def get_sent_media(self, url: str) -> dict[str, object] | None:
+        async with self.conn.execute(
+            """
+            SELECT file_id, kind, title, duration, width, height, file_size
+            FROM sent_media WHERE url = ?
+            """,
+            (url,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return None
+        return {
+            "file_id": str(row["file_id"]),
+            "kind": str(row["kind"]),
+            "title": row["title"],
+            "duration": row["duration"],
+            "width": row["width"],
+            "height": row["height"],
+            "file_size": row["file_size"],
+        }
+
+    async def forget_sent_media(self, url: str) -> None:
+        await self.conn.execute("DELETE FROM sent_media WHERE url = ?", (url,))
+        await self.conn.commit()
 
     async def get_stats(self, days: int | None = None) -> Stats:
         since = None

@@ -9,8 +9,7 @@ TEXTS: dict[str, dict[str, str]] = {
             "<b>Как пользоваться</b>\n"
             "1. Скопируйте ссылку из YouTube, Instagram, TikTok или другой соцсети\n"
             "2. Вставьте её в этот чат\n"
-            "3. Выберите качество\n"
-            "4. Дождитесь файла\n\n"
+            "3. Дождитесь видео\n\n"
             "Новую ссылку можно присылать раз в 5 секунд.\n"
             "Пока текущая ссылка не скачалась, следующую бот не берёт.\n"
             "Скачивайте только тот контент, на который у вас есть право."
@@ -22,9 +21,8 @@ TEXTS: dict[str, dict[str, str]] = {
             "/start — начало\n"
             "/help — эта справка\n"
             "/cancel — отменить текущую загрузку\n\n"
-            "Звезда отмечает рекомендуемый вариант.\n"
-            "Пока файл не скачался, новую ссылку бот не принимает.\n"
-            "Бот показывает только то качество, которое помещается в 50 МБ."
+            "Бот сам выбирает качество, которое помещается в 50 МБ.\n"
+            "Пока файл не скачался, новую ссылку бот не принимает."
         ),
         "btn_help": "Как пользоваться",
         "btn_cancel": "Отмена",
@@ -32,7 +30,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_ready": "Готовое видео · быстро",
         "btn_download_post": "Скачать пост",
         "need_link": "Пришлите ссылку на ролик или пост. Например: https://www.tiktok.com/...",
-        "cooldown": "Подождите ещё {seconds} сек. Ссылки можно присылать раз в 5 секунд.",
+        "cooldown": "Следующую ссылку можно прислать {timer}.",
         "busy": "Сначала дождитесь, пока закончится текущая ссылка, или нажмите /cancel.",
         "looking": "Проверяю ссылку…",
         "choose_quality": (
@@ -82,8 +80,7 @@ TEXTS: dict[str, dict[str, str]] = {
             "<b>How to use</b>\n"
             "1. Copy a link from YouTube, Instagram, TikTok or another social network\n"
             "2. Paste it into this chat\n"
-            "3. Choose quality\n"
-            "4. Wait for the file\n\n"
+            "3. Wait for the video\n\n"
             "You can send a new link once every 5 seconds.\n"
             "The bot will not take the next link until the current one is downloaded.\n"
             "Download only content you have the right to save."
@@ -95,9 +92,8 @@ TEXTS: dict[str, dict[str, str]] = {
             "/start — start\n"
             "/help — this help\n"
             "/cancel — cancel the current download\n\n"
-            "The star marks the recommended option.\n"
-            "The bot will not accept a new link until the current file is downloaded.\n"
-            "The bot shows only the quality that fits into 50 MB."
+            "The bot chooses a quality that fits into 50 MB.\n"
+            "The bot will not accept a new link until the current file is downloaded."
         ),
         "btn_help": "How to use",
         "btn_cancel": "Cancel",
@@ -105,7 +101,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "btn_ready": "Ready video · fast",
         "btn_download_post": "Download post",
         "need_link": "Send a link to a video or post. Example: https://www.tiktok.com/...",
-        "cooldown": "Wait {seconds} more sec. Links can be sent once every 5 seconds.",
+        "cooldown": "You can send the next link {timer}.",
         "busy": "Wait until the current link is finished or tap /cancel.",
         "looking": "Checking the link…",
         "choose_quality": (
@@ -163,3 +159,13 @@ def t(key: str, lang: str, **kwargs: Any) -> str:
     pack = TEXTS.get(lang) or TEXTS["ru"]
     template = pack.get(key) or TEXTS["ru"][key]
     return template.format(**kwargs)
+
+
+def cooldown_text(lang: str, seconds_left: float) -> str:
+    import time
+
+    wait = max(1, int(seconds_left + 0.999))
+    unix = int(time.time()) + wait
+    fallback = f"{wait} сек" if lang == "ru" else f"{wait} sec"
+    timer = f'<tg-time unix="{unix}" format="r">{fallback}</tg-time>'
+    return t("cooldown", lang, timer=timer)
