@@ -8,6 +8,7 @@ import aiohttp
 
 from config import DEEPSEEK_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY
 from help_bot.links import OFFICIAL_LINKS, housing_links, local_help_links, travel_links
+from help_bot import store
 from help_bot.store import Profile
 
 logger = logging.getLogger(__name__)
@@ -184,7 +185,15 @@ def _hide_model_identity(answer: str) -> str:
     return answer
 
 
-async def _openai_chat(url: str, api_key: str, model: str, messages: list[dict[str, str]], extra: dict | None = None) -> str:
+async def _openai_chat(
+    url: str,
+    api_key: str,
+    model: str,
+    messages: list[dict[str, str]],
+    extra: dict | None = None,
+    *,
+    record_limit: bool = False,
+) -> str:
     payload = {
         "model": model,
         "messages": messages,
@@ -200,6 +209,23 @@ async def _openai_chat(url: str, api_key: str, model: str, messages: list[dict[s
     async with aiohttp.ClientSession(timeout=_TIMEOUT) as session:
         async with session.post(url, headers=headers, json=payload) as resp:
             body = await resp.json(content_type=None)
+            if record_limit:
+                usage = body.get("usage") if isinstance(body, dict) else None
+                tokens = 0
+                if isinstance(usage, dict):
+                    tokens = int(usage.get("total_tokens") or 0)
+                try:
+                    await store.add_ai_usage(
+                        tokens,
+                        limit_requests=resp.headers.get("x-ratelimit-limit-requests", ""),
+                        remaining_requests=resp.headers.get("x-ratelimit-remaining-requests", ""),
+                        reset_requests=resp.headers.get("x-ratelimit-reset-requests", ""),
+                        limit_tokens=resp.headers.get("x-ratelimit-limit-tokens", ""),
+                        remaining_tokens=resp.headers.get("x-ratelimit-remaining-tokens", ""),
+                        reset_tokens=resp.headers.get("x-ratelimit-reset-tokens", ""),
+                    )
+                except Exception:
+                    logger.exception("Не удалось сохранить расход лимита нейросети")
             if resp.status != 200:
                 raise AIUnavailable(f"{model}: HTTP {resp.status}")
     try:
@@ -255,6 +281,7 @@ async def reply(profile: Profile, history: list[tuple[str, str]], user_text: str
                 "openai/gpt-oss-120b",
                 messages,
                 {"include_reasoning": False},
+                record_limit=True,
             )
         except Exception as exc:
             logger.warning("Groq не ответил: %s", exc)

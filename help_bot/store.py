@@ -32,6 +32,21 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 
 _HISTORY_LIMIT = 30
 
+_AI_USAGE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS ai_usage (
+    day TEXT PRIMARY KEY,
+    requests INTEGER NOT NULL DEFAULT 0,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    limit_requests INTEGER NOT NULL DEFAULT 0,
+    remaining_requests INTEGER NOT NULL DEFAULT 0,
+    reset_requests TEXT NOT NULL DEFAULT '',
+    limit_tokens INTEGER NOT NULL DEFAULT 0,
+    remaining_tokens INTEGER NOT NULL DEFAULT 0,
+    reset_tokens TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+)
+"""
+
 _STATS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS user_stats (
     user_id INTEGER PRIMARY KEY,
@@ -68,6 +83,7 @@ async def init_db() -> None:
         await db.execute(_SCHEMA)
         await db.execute(_CHAT_SCHEMA)
         await db.execute(_STATS_SCHEMA)
+        await db.execute(_AI_USAGE_SCHEMA)
         await db.execute(
             """
             INSERT OR IGNORE INTO user_stats (user_id, requests_total, requests_today, today)
@@ -298,3 +314,62 @@ async def report_rows() -> list[dict]:
 
 def history_limit() -> int:
     return _HISTORY_LIMIT
+
+
+def _header_int(value: str | None) -> int:
+    if not value:
+        return 0
+    digits = "".join(ch for ch in value if ch.isdigit())
+    return int(digits) if digits else 0
+
+
+async def add_ai_usage(
+    tokens: int,
+    *,
+    limit_requests: str = "",
+    remaining_requests: str = "",
+    reset_requests: str = "",
+    limit_tokens: str = "",
+    remaining_tokens: str = "",
+    reset_tokens: str = "",
+) -> None:
+    day = _today()
+    async with aiosqlite.connect(HELP_BOT_DB) as db:
+        await db.execute(
+            """
+            INSERT INTO ai_usage (
+                day, requests, tokens, limit_requests, remaining_requests, reset_requests,
+                limit_tokens, remaining_tokens, reset_tokens, updated_at
+            ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(day) DO UPDATE SET
+                requests = ai_usage.requests + 1,
+                tokens = ai_usage.tokens + excluded.tokens,
+                limit_requests = excluded.limit_requests,
+                remaining_requests = excluded.remaining_requests,
+                reset_requests = excluded.reset_requests,
+                limit_tokens = excluded.limit_tokens,
+                remaining_tokens = excluded.remaining_tokens,
+                reset_tokens = excluded.reset_tokens,
+                updated_at = excluded.updated_at
+            """,
+            (
+                day,
+                max(0, tokens),
+                _header_int(limit_requests),
+                _header_int(remaining_requests),
+                reset_requests,
+                _header_int(limit_tokens),
+                _header_int(remaining_tokens),
+                reset_tokens,
+                _now(),
+            ),
+        )
+        await db.commit()
+
+
+async def ai_usage_today() -> dict | None:
+    async with aiosqlite.connect(HELP_BOT_DB) as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute("SELECT * FROM ai_usage WHERE day = ?", (_today(),))
+        row = await cursor.fetchone()
+    return dict(row) if row else None

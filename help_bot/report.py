@@ -35,7 +35,35 @@ def _server_memory() -> str:
     return f"{state}: занято {used_pct}%"
 
 
-def build_report(rows: list[dict]) -> str:
+def _ai_limit_lines(usage: dict | None) -> list[str]:
+    lines = ["", "<b>Бесплатный лимит нейросети</b>"]
+    if not usage:
+        lines.append("Пока нет данных: после обновления бот ещё не получал ответ нейросети.")
+        return lines
+
+    lines.append(f"Запросов этого бота сегодня: {usage['requests']}.")
+    lines.append(f"Токенов этого бота сегодня: {usage['tokens']}.")
+    limit_requests = int(usage["limit_requests"] or 0)
+    remaining_requests = int(usage["remaining_requests"] or 0)
+    if limit_requests:
+        used_requests = max(0, limit_requests - remaining_requests)
+        lines.append(
+            f"Лимит запросов: использовано {used_requests} из {limit_requests}, осталось {remaining_requests}."
+        )
+        if usage["reset_requests"]:
+            lines.append(f"Лимит запросов обновится через {usage['reset_requests']}.")
+    limit_tokens = int(usage["limit_tokens"] or 0)
+    remaining_tokens = int(usage["remaining_tokens"] or 0)
+    if limit_tokens:
+        used_tokens = max(0, limit_tokens - remaining_tokens)
+        lines.append(
+            f"Лимит токенов в текущую минуту: использовано {used_tokens} из {limit_tokens}, осталось {remaining_tokens}."
+        )
+    lines.append("Токен — это маленький кусочек текста. В лимит входят вопрос и ответ.")
+    return lines
+
+
+def build_report(rows: list[dict], usage: dict | None = None) -> str:
     limit = store.history_limit()
     full_users = [row for row in rows if int(row["memory_full"]) or int(row["stored_messages"]) >= limit]
     today_requests = sum(int(row["requests_today"]) for row in rows)
@@ -53,6 +81,7 @@ def build_report(rows: list[dict]) -> str:
     else:
         lines.append("Память разговора не превышена: старые сообщения ещё не удалялись.")
     lines.append(_server_memory())
+    lines.extend(_ai_limit_lines(usage))
     lines.append("")
     if not rows:
         lines.append("Пока никто не писал боту.")
@@ -102,7 +131,8 @@ async def send_daily_report(bot: Bot) -> None:
         logger.warning("Ежедневный отчёт не отправлен: не задан HELP_ADMIN_ID")
         return
     rows = await store.report_rows()
-    for part in split_report(build_report(rows)):
+    usage = await store.ai_usage_today()
+    for part in split_report(build_report(rows, usage)):
         await bot.send_message(HELP_ADMIN_ID, part, disable_web_page_preview=True)
     logger.info("Ежедневный отчёт отправлен администратору")
 
