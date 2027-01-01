@@ -75,7 +75,7 @@ async def main() -> None:
     )
     await bot.set_my_description(
         "Скачивайте ролики и посты из YouTube, Instagram, TikTok и других соцсетей. "
-        "Пришлите ссылку и выберите качество."
+        "Пришлите ссылку и получите видео."
     )
     await bot.set_my_short_description("Скачать видео из соцсетей по ссылке")
 

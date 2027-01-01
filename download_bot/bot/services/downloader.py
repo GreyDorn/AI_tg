@@ -71,6 +71,9 @@ class QualityOption:
     filesize: int | None = None
     height: int | None = None
     backend: str = "ytdlp"
+    direct_url: str | None = None
+    http_headers: dict[str, str] = field(default_factory=dict)
+    fast: bool = False
 
 
 @dataclass
@@ -113,17 +116,17 @@ def _deno_path() -> str | None:
     return found
 
 
-def _base_opts() -> dict[str, Any]:
+def _base_opts(*, impersonate: bool = False) -> dict[str, Any]:
     opts: dict[str, Any] = {
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
         "noplaylist": False,
-        "socket_timeout": 20,
-        "retries": 3,
-        "fragment_retries": 3,
+        "socket_timeout": 15,
+        "retries": 2,
+        "fragment_retries": 2,
         "concurrent_fragment_downloads": 8,
-        "extractor_retries": 2,
+        "extractor_retries": 1,
         "overwrites": True,
         "restrictfilenames": True,
         "windowsfilenames": True,
@@ -139,12 +142,13 @@ def _base_opts() -> dict[str, Any]:
         opts["cookiefile"] = COOKIES_FILE
     if PROXY_URL:
         opts["proxy"] = PROXY_URL
-    try:
-        from yt_dlp.networking.impersonate import ImpersonateTarget
+    if impersonate:
+        try:
+            from yt_dlp.networking.impersonate import ImpersonateTarget
 
-        opts["impersonate"] = ImpersonateTarget.from_str("chrome")
-    except Exception:
-        logger.debug("Impersonate is unavailable", exc_info=True)
+            opts["impersonate"] = ImpersonateTarget.from_str("chrome")
+        except Exception:
+            logger.debug("Impersonate is unavailable", exc_info=True)
     return opts
 
 
@@ -187,6 +191,39 @@ def _has_video(fmt: dict[str, Any]) -> bool:
 def _has_audio(fmt: dict[str, Any]) -> bool:
     acodec = fmt.get("acodec")
     return bool(acodec and acodec != "none")
+
+
+def _is_h264(fmt: dict[str, Any]) -> bool:
+    vcodec = str(fmt.get("vcodec") or "").lower()
+    return vcodec.startswith(("avc", "h264"))
+
+
+def _attach_direct(option: QualityOption, fmt: dict[str, Any] | None) -> QualityOption:
+    if not fmt:
+        return option
+    protocol = str(fmt.get("protocol") or "https")
+    media_url = fmt.get("url")
+    if media_url and protocol in {"http", "https"} and "+" not in option.format_selector:
+        option.direct_url = str(media_url)
+        headers = fmt.get("http_headers") or {}
+        option.http_headers = {str(key): str(value) for key, value in headers.items()}
+    option.fast = _is_progressive(fmt) and (_is_h264(fmt) or not fmt.get("vcodec"))
+    return option
+
+
+def pick_auto_quality(qualities: list[QualityOption]) -> QualityOption | None:
+    """Для быстрой отправки берём готовый ролик, иначе лучшее видео без долгой склейки."""
+    videos = [item for item in qualities if item.kind == "video"]
+    ready = next((item for item in videos if item.key == "ready"), None)
+    if ready:
+        return ready
+    fast = [item for item in videos if item.fast]
+    if fast:
+        return fast[0]
+    if videos:
+        return videos[0]
+    audio = [item for item in qualities if item.kind == "audio"]
+    return audio[0] if audio else None
 
 
 def _is_progressive(fmt: dict[str, Any]) -> bool:
@@ -357,13 +394,16 @@ def _build_qualities(info: dict[str, Any]) -> list[QualityOption]:
         else:
             selector = f"{video_id}+bestaudio/best"
         options.append(
-            QualityOption(
-                key=str(px),
-                label=f"{px}p{_fmt_size(size)}",
-                format_selector=selector,
-                kind="video",
-                filesize=size,
-                height=px,
+            _attach_direct(
+                QualityOption(
+                    key=str(px),
+                    label=f"{px}p{_fmt_size(size)}",
+                    format_selector=selector,
+                    kind="video",
+                    filesize=size,
+                    height=px,
+                ),
+                best_video if "+" not in selector else None,
             )
         )
         if len(options) >= 6:
@@ -381,12 +421,15 @@ def _build_qualities(info: dict[str, Any]) -> list[QualityOption]:
                 selector = f"{selector}+bestaudio/best"
             size = _combined_size(best, best_audio, duration_int)
             options.append(
-                QualityOption(
-                    key="best",
-                    label=f"Лучшее качество{_fmt_size(size)}",
-                    format_selector=selector,
-                    kind="video",
-                    filesize=size,
+                _attach_direct(
+                    QualityOption(
+                        key="best",
+                        label=f"Лучшее качество{_fmt_size(size)}",
+                        format_selector=selector,
+                        kind="video",
+                        filesize=size,
+                    ),
+                    best if "+" not in selector else None,
                 )
             )
         elif not unknown_video and (info.get("url") or formats):
@@ -412,34 +455,43 @@ def _build_qualities(info: dict[str, Any]) -> list[QualityOption]:
         if not _too_big_for_telegram(size):
             options.insert(
                 0,
-                QualityOption(
-                    key="ready",
-                    label=f"ready{_fmt_size(size)}",
-                    format_selector=str(best_ready["format_id"]),
-                    kind="video",
-                    filesize=size,
+                _attach_direct(
+                    QualityOption(
+                        key="ready",
+                        label=f"ready{_fmt_size(size)}",
+                        format_selector=str(best_ready["format_id"]),
+                        kind="video",
+                        filesize=size,
+                    ),
+                    best_ready,
                 ),
             )
 
     audio_size = _filesize(best_audio, duration_int) if best_audio else None
     if options and not _too_big_for_telegram(audio_size):
         options.append(
-            QualityOption(
-                key="audio",
-                label=f"audio{_fmt_size(audio_size)}",
-                format_selector=str(best_audio["format_id"]) if best_audio else "bestaudio/best",
-                kind="audio",
-                filesize=audio_size,
+            _attach_direct(
+                QualityOption(
+                    key="audio",
+                    label=f"audio{_fmt_size(audio_size)}",
+                    format_selector=str(best_audio["format_id"]) if best_audio else "bestaudio/best",
+                    kind="audio",
+                    filesize=audio_size,
+                ),
+                best_audio,
             )
         )
     elif not options and best_audio and not _too_big_for_telegram(audio_size):
         options.append(
-            QualityOption(
-                key="audio",
-                label=f"audio{_fmt_size(audio_size)}",
-                format_selector=str(best_audio["format_id"]),
-                kind="audio",
-                filesize=audio_size,
+            _attach_direct(
+                QualityOption(
+                    key="audio",
+                    label=f"audio{_fmt_size(audio_size)}",
+                    format_selector=str(best_audio["format_id"]),
+                    kind="audio",
+                    filesize=audio_size,
+                ),
+                best_audio,
             )
         )
     return options
@@ -466,9 +518,16 @@ def _gallery_from_playlist(info: dict[str, Any]) -> list[GalleryItem]:
     return items
 
 
-def _extract_sync(url: str) -> dict[str, Any]:
-    opts = _base_opts()
+def _extract_sync(
+    url: str,
+    *,
+    impersonate: bool = False,
+    youtube_client: str | None = None,
+) -> dict[str, Any]:
+    opts = _base_opts(impersonate=impersonate)
     opts["skip_download"] = True
+    if youtube_client:
+        opts["extractor_args"] = {"youtube": {"player_client": [youtube_client]}}
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=False)
     if not info:
@@ -552,6 +611,7 @@ def _youtube_fallback_info(url: str, data: dict[str, Any]) -> MediaInfo:
             filesize=item["filesize"],
             height=item["height"],
             backend="youtube_fallback",
+            fast=item["kind"] == "video",
         )
         for item in build_fallback_qualities(data)
     ]
@@ -582,9 +642,17 @@ async def _extract_youtube_fallback(url: str) -> MediaInfo:
         raise MediaError(exc.code) from exc
 
 
-async def _extract_with_ytdlp(url: str) -> MediaInfo:
+async def _extract_with_ytdlp(
+    url: str,
+    *,
+    impersonate: bool = False,
+    youtube_client: str | None = None,
+) -> MediaInfo:
     loop = asyncio.get_running_loop()
-    raw = await loop.run_in_executor(_EXECUTOR, _extract_sync, url)
+    raw = await loop.run_in_executor(
+        _EXECUTOR,
+        lambda: _extract_sync(url, impersonate=impersonate, youtube_client=youtube_client),
+    )
     return _normalize_info(url, raw)
 
 
@@ -592,8 +660,16 @@ async def extract_media(url: str) -> MediaInfo:
     is_youtube = detect_platform(url) == "YouTube"
     try:
         if is_youtube:
-            return await asyncio.wait_for(_extract_with_ytdlp(url), timeout=60)
-        return await _extract_with_ytdlp(url)
+            # Обычные клиенты YouTube сейчас часто отвечают проверкой «я не бот».
+            return await asyncio.wait_for(
+                _extract_with_ytdlp(url, youtube_client="web_embedded"),
+                timeout=25,
+            )
+        try:
+            return await _extract_with_ytdlp(url)
+        except Exception:
+            logger.info("Fast extract failed for %s, retrying with browser impersonation", url)
+            return await _extract_with_ytdlp(url, impersonate=True)
     except asyncio.TimeoutError as exc:
         if is_youtube:
             logger.info("YouTube extract timed out, trying fallback")
@@ -612,7 +688,10 @@ async def extract_media(url: str) -> MediaInfo:
     except (YtdlpDownloadError, ExtractorError, OSError) as exc:
         logger.info("Extract failed for %s: %s", url, exc)
         if is_youtube:
-            return await _extract_youtube_fallback(url)
+            try:
+                return await _extract_with_ytdlp(url)
+            except Exception:
+                return await _extract_youtube_fallback(url)
         raise _map_error(exc) from exc
 
 
@@ -701,6 +780,9 @@ def _ensure_telegram_video(path: Path, workdir: Path) -> Path:
         and (acodec in {None, "aac", "mp3"})
     )
     target = workdir / "telegram.mp4"
+    if compatible and suffix == ".mp4":
+        # Файл уже подходит Telegram, повторная сборка только замедляет отправку.
+        return path
     if compatible:
         try:
             _run_ffmpeg(["-i", str(path), "-c", "copy", "-movflags", "+faststart", str(target)])
@@ -768,7 +850,7 @@ def _download_sync(
             last_percent["value"] = percent
             progress(float(percent), "download")
 
-    opts = _base_opts()
+    opts = _base_opts(impersonate=True)
     opts.update(
         {
             "format": option.format_selector,
@@ -777,6 +859,8 @@ def _download_sync(
             "noprogress": True,
         }
     )
+    if detect_platform(url) == "YouTube":
+        opts["extractor_args"] = {"youtube": {"player_client": ["web_embedded"]}}
     if option.kind == "video":
         opts["merge_output_format"] = "mp4"
     else:
@@ -786,6 +870,43 @@ def _download_sync(
     with yt_dlp.YoutubeDL(opts) as ydl:
         ydl.download([url])
     return _find_downloaded_file(workdir)
+
+
+def _download_direct_url(
+    media_url: str,
+    headers: dict[str, str],
+    workdir: Path,
+    cancelled: Callable[[], bool],
+) -> Path:
+    from curl_cffi import requests
+
+    target = workdir / "source.mp4"
+    response = requests.get(
+        media_url,
+        headers=headers or None,
+        impersonate="chrome",
+        timeout=60,
+        stream=True,
+    )
+    try:
+        if response.status_code >= 400:
+            raise MediaError("failed")
+        downloaded = 0
+        with target.open("wb") as handle:
+            for chunk in response.iter_content(256 * 1024):
+                if cancelled():
+                    raise MediaError("cancelled")
+                if not chunk:
+                    continue
+                handle.write(chunk)
+                downloaded += len(chunk)
+                if downloaded > MAX_DOWNLOAD_BYTES:
+                    raise MediaError("too_large")
+    finally:
+        response.close()
+    if not target.exists() or target.stat().st_size == 0:
+        raise MediaError("failed")
+    return target
 
 
 def _download_direct_file(url: str, workdir: Path, kind: str) -> Path:
@@ -828,6 +949,40 @@ async def download_quality(
                 )
             except FallbackError as exc:
                 raise MediaError(exc.code) from exc
+        elif option.direct_url:
+            try:
+                raw_path = await loop.run_in_executor(
+                    _EXECUTOR,
+                    _download_direct_url,
+                    option.direct_url,
+                    option.http_headers,
+                    workdir,
+                    cancel_flag,
+                )
+            except MediaError as exc:
+                if exc.code in {"cancelled", "too_large"}:
+                    raise
+                logger.info("Direct download failed, using yt-dlp for %s", url)
+                raw_path = await loop.run_in_executor(
+                    _EXECUTOR,
+                    _download_sync,
+                    url,
+                    option,
+                    workdir,
+                    progress,
+                    cancel_flag,
+                )
+            except Exception:
+                logger.info("Direct download failed, using yt-dlp for %s", url)
+                raw_path = await loop.run_in_executor(
+                    _EXECUTOR,
+                    _download_sync,
+                    url,
+                    option,
+                    workdir,
+                    progress,
+                    cancel_flag,
+                )
         else:
             raw_path = await loop.run_in_executor(
                 _EXECUTOR,
@@ -861,7 +1016,8 @@ async def download_quality(
         if size > TELEGRAM_FILE_LIMIT:
             raise MediaError("too_large")
 
-        duration, width, height, _, _ = _probe_media(final_path)
+        # Размеры не обязательны для отправки, а лишний ffprobe только добавляет ожидание.
+        duration = width = height = None
         return DownloadResult(
             path=final_path,
             kind=kind,

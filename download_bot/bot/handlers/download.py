@@ -9,8 +9,8 @@ from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import CallbackQuery, FSInputFile, InputMediaPhoto, InputMediaVideo, Message
 
-from bot.i18n import t
-from bot.keyboards.main import gallery_keyboard, quality_keyboard
+from bot.i18n import cooldown_text, t
+from bot.services.cooldown import cooldown
 from bot.services.downloader import (
     DownloadResult,
     MediaError,
@@ -19,30 +19,16 @@ from bot.services.downloader import (
     download_gallery_item,
     download_quality,
     extract_media,
+    pick_auto_quality,
 )
 from bot.services.jobs import jobs
 from bot.services.urls import BadUrlError, assert_public_url, extract_url, normalize_media_url
-from config import MAX_CONCURRENT_DOWNLOADS
+from config import LINK_COOLDOWN_SECONDS, MAX_CONCURRENT_DOWNLOADS
 from db.database import db
 
 router = Router()
 logger = logging.getLogger(__name__)
 download_slots = asyncio.Semaphore(MAX_CONCURRENT_DOWNLOADS)
-
-
-def _format_duration(seconds: int | None) -> str:
-    if not seconds:
-        return "—"
-    minutes, sec = divmod(int(seconds), 60)
-    hours, minutes = divmod(minutes, 60)
-    if hours:
-        return f"{hours}:{minutes:02d}:{sec:02d}"
-    return f"{minutes}:{sec:02d}"
-
-
-def _progress_bar(percent: int) -> str:
-    filled = max(0, min(10, percent // 10))
-    return "▓" * filled + "░" * (10 - filled)
 
 
 def _error_text(code: str, lang: str) -> str:
@@ -67,6 +53,46 @@ async def _safe_edit(message: Message, text: str, **kwargs: Any) -> None:
         await message.edit_text(text, **kwargs)
     except Exception:
         logger.debug("Could not edit status message", exc_info=True)
+
+
+async def _keep_upload_action(message: Message, stop: asyncio.Event, kind: str) -> None:
+    action = "upload_video" if kind == "video" else "upload_document"
+    while not stop.is_set():
+        try:
+            await message.bot.send_chat_action(message.chat.id, action)
+        except Exception:
+            logger.debug("Could not send chat action", exc_info=True)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=4)
+        except TimeoutError:
+            continue
+
+
+async def _show_cooldown(message: Message, lang: str) -> None:
+    notice = await message.answer(cooldown_text(lang, LINK_COOLDOWN_SECONDS))
+    await asyncio.sleep(LINK_COOLDOWN_SECONDS)
+    try:
+        await notice.delete()
+    except Exception:
+        logger.debug("Could not delete cooldown message", exc_info=True)
+
+
+def fallback_qualities(
+    qualities: list[QualityOption],
+    failed: QualityOption,
+) -> list[QualityOption]:
+    """Сначала более низкое видео, затем остальные варианты и звук."""
+    videos = [item for item in qualities if item.kind == "video" and item.key != failed.key]
+    if failed.height:
+        lower = [item for item in videos if item.height and item.height < failed.height]
+        lower.sort(key=lambda item: item.height or 0, reverse=True)
+        rest = [item for item in videos if item not in lower]
+        rest.sort(key=lambda item: item.height or 0, reverse=True)
+        videos = lower + rest
+    else:
+        videos.sort(key=lambda item: (not item.fast, -(item.height or 0)))
+    audio = [item for item in qualities if item.kind == "audio" and item.key != failed.key]
+    return videos + audio
 
 
 @router.message(Command("cancel"))
@@ -98,146 +124,103 @@ async def on_link(message: Message, lang: str = "ru") -> None:
         return
 
     jobs.mark_busy(message.from_user.id)
-    status = await message.answer(t("looking", lang))
+    stop_action = asyncio.Event()
+    action_task = asyncio.create_task(_keep_upload_action(message, stop_action, "video"))
+    try:
+        await _handle_link(message, url, lang)
+    finally:
+        stop_action.set()
+        action_task.cancel()
+        jobs.mark_free(message.from_user.id)
+        cooldown.start(message.from_user.id, LINK_COOLDOWN_SECONDS)
+        asyncio.create_task(_show_cooldown(message, lang))
+
+
+async def _handle_link(message: Message, url: str, lang: str) -> None:
+    assert message.from_user is not None
+    cache_key = normalize_media_url(url)
+    cached = await db.get_sent_media(cache_key)
+    if cached and await _send_cached(message, cached, cache_key):
+        await db.add_event(
+            message.from_user.id,
+            "download_ok",
+            quality="cache",
+            file_size=cached.get("file_size") if isinstance(cached.get("file_size"), int) else None,
+        )
+        return
+
     try:
         await assert_public_url(url)
         info = await extract_media(url)
     except BadUrlError as exc:
-        jobs.mark_free(message.from_user.id)
         await db.add_event(message.from_user.id, "download_fail", platform=None)
-        await _safe_edit(status, _error_text(exc.args[0] if exc.args else "bad_url", lang))
+        await message.answer(_error_text(exc.args[0] if exc.args else "bad_url", lang))
         return
     except MediaError as exc:
-        jobs.mark_free(message.from_user.id)
         await db.add_event(message.from_user.id, "download_fail")
-        await _safe_edit(status, _error_text(exc.code, lang))
+        await message.answer(_error_text(exc.code, lang))
         return
     except Exception:
-        jobs.mark_free(message.from_user.id)
         logger.exception("Unexpected extract error")
         await db.add_event(message.from_user.id, "download_fail")
-        await _safe_edit(status, t("failed", lang))
+        await message.answer(t("failed", lang))
         return
 
-    hidden = await db.get_oversized_qualities(normalize_media_url(info.url))
+    cache_key = normalize_media_url(info.url or url)
+    hidden = await db.get_oversized_qualities(cache_key)
     if hidden:
         info.qualities = [item for item in info.qualities if item.key not in hidden]
     if info.media_type != "gallery" and not info.qualities:
-        jobs.mark_free(message.from_user.id)
         await db.add_event(message.from_user.id, "download_fail", platform=info.platform)
-        await _safe_edit(status, t("too_large", lang))
+        await message.answer(t("too_large", lang))
         return
 
     await db.add_event(message.from_user.id, "link", platform=info.platform)
     job = jobs.create(message.from_user.id, message.chat.id, info)
-    jobs.mark_free(message.from_user.id)
-    title = html.escape(info.title)
-    duration = _format_duration(info.duration)
-
-    if info.media_type == "gallery":
-        await _safe_edit(
-            status,
-            t(
-                "gallery_ready",
-                lang,
-                title=title,
-                platform=html.escape(info.platform),
-                count=len(info.gallery),
-            ),
-            reply_markup=gallery_keyboard(job.job_id, lang),
-        )
-        return
-
-    meta = ""
-    if info.duration or info.platform:
-        meta = t(
-            "meta_line",
-            lang,
-            platform=html.escape(info.platform),
-            duration=duration,
-        )
-    await _safe_edit(
-        status,
-        t("choose_quality", lang, title=title, meta=meta),
-        reply_markup=quality_keyboard(job.job_id, info, lang),
-    )
-
-
-@router.callback_query(F.data.startswith("x:"))
-async def cb_cancel(callback: CallbackQuery, lang: str = "ru") -> None:
-    job_id = (callback.data or "").split(":")[1]
-    job = jobs.get(job_id)
-    if job and callback.from_user and job.user_id == callback.from_user.id:
-        job.cancelled = True
-        jobs.drop(job_id)
-        jobs.mark_free(callback.from_user.id)
-    elif callback.from_user:
-        jobs.cancel_user(callback.from_user.id)
-        jobs.mark_free(callback.from_user.id)
-    if callback.message:
-        await _safe_edit(callback.message, t("cancelled", lang))
-    await callback.answer()
-
-
-@router.callback_query(F.data.startswith("q:"))
-async def cb_quality(callback: CallbackQuery, lang: str = "ru") -> None:
-    if not callback.from_user or not callback.message:
-        await callback.answer()
-        return
-    parts = (callback.data or "").split(":")
-    if len(parts) != 3:
-        await callback.answer()
-        return
-    _, job_id, quality_key = parts
-    job = jobs.get(job_id)
-    if job is None or job.user_id != callback.from_user.id:
-        await callback.answer(t("expired", lang), show_alert=True)
-        return
-    if jobs.is_busy(callback.from_user.id):
-        await callback.answer(t("busy", lang), show_alert=True)
-        return
-
-    option = next((item for item in job.info.qualities if item.key == quality_key), None)
-    if option is None:
-        await callback.answer(t("expired", lang), show_alert=True)
-        return
-
-    await callback.answer()
-    jobs.mark_busy(callback.from_user.id)
-    await db.add_event(
-        callback.from_user.id,
-        "quality",
-        platform=job.info.platform,
-        quality=option.key,
-    )
     try:
-        await _run_download(callback.message, job.info.url, option, job, lang)
+        if info.media_type == "gallery":
+            await _run_gallery(message, job, lang)
+            return
+        option = pick_auto_quality(info.qualities)
+        if option is None:
+            await db.add_event(message.from_user.id, "download_fail", platform=info.platform)
+            await message.answer(t("too_large", lang))
+            return
+        await db.add_event(
+            message.from_user.id,
+            "quality",
+            platform=info.platform,
+            quality=option.key,
+        )
+        await _run_download(message, info.url, option, job, lang, cache_key)
     finally:
-        jobs.mark_free(callback.from_user.id)
-        jobs.drop(job_id)
+        jobs.drop(job.job_id)
 
 
-@router.callback_query(F.data.startswith("g:"))
-async def cb_gallery(callback: CallbackQuery, lang: str = "ru") -> None:
-    if not callback.from_user or not callback.message:
-        await callback.answer()
-        return
-    job_id = (callback.data or "").split(":")[1]
-    job = jobs.get(job_id)
-    if job is None or job.user_id != callback.from_user.id:
-        await callback.answer(t("expired", lang), show_alert=True)
-        return
-    if jobs.is_busy(callback.from_user.id):
-        await callback.answer(t("busy", lang), show_alert=True)
-        return
-
-    await callback.answer()
-    jobs.mark_busy(callback.from_user.id)
+async def _send_cached(message: Message, cached: dict[str, object], cache_key: str) -> bool:
+    file_id = str(cached["file_id"])
+    kind = str(cached["kind"])
+    title = html.escape(str(cached.get("title") or "media"))
+    caption = f"<b>{title}</b>"
     try:
-        await _run_gallery(callback.message, job, lang)
-    finally:
-        jobs.mark_free(callback.from_user.id)
-        jobs.drop(job_id)
+        if kind == "audio":
+            await message.answer_audio(audio=file_id, caption=caption, title=str(cached.get("title") or "audio"))
+        elif kind == "photo":
+            await message.answer_photo(photo=file_id, caption=caption)
+        else:
+            await message.answer_video(
+                video=file_id,
+                caption=caption,
+                duration=cached.get("duration") if isinstance(cached.get("duration"), int) else None,
+                width=cached.get("width") if isinstance(cached.get("width"), int) else None,
+                height=cached.get("height") if isinstance(cached.get("height"), int) else None,
+                supports_streaming=True,
+            )
+        return True
+    except Exception:
+        logger.info("Cached Telegram file is no longer available")
+        await db.forget_sent_media(cache_key)
+        return False
 
 
 async def _run_download(
@@ -246,72 +229,26 @@ async def _run_download(
     option: QualityOption,
     job,
     lang: str,
+    cache_key: str,
 ) -> None:
-    if option.key == "ready":
-        quality_label = t("btn_ready", lang)
-    elif option.kind == "video":
-        quality_label = option.label
-    else:
-        quality_label = t("btn_audio", lang)
-    progress_state = {"percent": 0, "stage": "download", "done": False}
-
-    def on_progress(percent: float, stage: str) -> None:
-        progress_state["percent"] = int(percent)
-        progress_state["stage"] = stage
-
-    async def watch_progress() -> None:
-        last_sent = -1
-        last_stage = ""
-        while not progress_state["done"]:
-            value = int(progress_state["percent"])
-            stage = str(progress_state["stage"])
-            if stage == "convert" and last_stage != "convert":
-                last_stage = stage
-                await _safe_edit(status, t("converting", lang))
-            elif stage != "convert" and (
-                value >= last_sent + 8 or (value == 100 and last_sent != 100)
-            ):
-                last_sent = value
-                last_stage = stage
-                await _safe_edit(
-                    status,
-                    t(
-                        "downloading",
-                        lang,
-                        quality=html.escape(quality_label),
-                        bar=_progress_bar(value),
-                        percent=value,
-                    ),
-                )
-            await asyncio.sleep(1.2)
-
-    await _safe_edit(
-        status,
-        t(
-            "downloading",
-            lang,
-            quality=html.escape(quality_label),
-            bar=_progress_bar(0),
-            percent=0,
-        ),
-    )
-
     result: DownloadResult | None = None
-    watcher = asyncio.create_task(watch_progress())
     sent_option = option
     try:
         async with download_slots:
-            result, sent_option = await _download_fitting_quality(
-                status,
-                url,
-                option,
-                job,
-                lang,
-                on_progress,
-                progress_state,
+            result, sent_option = await _download_fitting_quality(url, option, job)
+        sent = await _send_result(status, result, sent_option.key, job.info.platform)
+        file_id = _file_id_from_message(sent, result.kind)
+        if file_id:
+            await db.remember_sent_media(
+                cache_key,
+                file_id,
+                result.kind,
+                title=result.title,
+                duration=result.duration,
+                width=result.width,
+                height=result.height,
+                file_size=result.filesize,
             )
-        await _safe_edit(status, t("sending", lang))
-        await _send_result(status, result, sent_option.key, job.info.platform, lang)
         await db.add_event(
             job.user_id,
             "download_ok",
@@ -319,7 +256,6 @@ async def _run_download(
             quality=sent_option.key,
             file_size=result.filesize,
         )
-        await _safe_edit(status, t("done", lang))
     except MediaError as exc:
         await db.add_event(
             job.user_id,
@@ -327,7 +263,7 @@ async def _run_download(
             platform=job.info.platform,
             quality=sent_option.key,
         )
-        await _safe_edit(status, _error_text(exc.code, lang))
+        await status.answer(_error_text(exc.code, lang))
     except Exception:
         logger.exception("Download crashed")
         await db.add_event(
@@ -336,61 +272,26 @@ async def _run_download(
             platform=job.info.platform,
             quality=sent_option.key,
         )
-        await _safe_edit(status, t("failed", lang))
+        await status.answer(t("failed", lang))
     finally:
-        progress_state["done"] = True
-        watcher.cancel()
         cleanup_result(result)
 
 
-def _quality_label(option: QualityOption, lang: str) -> str:
-    if option.key == "ready":
-        return t("btn_ready", lang)
-    if option.kind == "audio":
-        return t("btn_audio", lang)
-    return option.label
-
-
-def fallback_qualities(
-    qualities: list[QualityOption],
-    failed: QualityOption,
-) -> list[QualityOption]:
-    """Сначала более низкое видео, затем остальные варианты и звук."""
-    videos = [item for item in qualities if item.kind == "video" and item.key != failed.key]
-    if failed.height:
-        lower = [item for item in videos if item.height and item.height < failed.height]
-        lower.sort(key=lambda item: item.height or 0, reverse=True)
-        rest = [item for item in videos if item not in lower]
-        rest.sort(key=lambda item: item.height or 0, reverse=True)
-        videos = lower + rest
-    else:
-        videos.sort(key=lambda item: item.height or 0, reverse=True)
-    audio = [item for item in qualities if item.kind == "audio" and item.key != failed.key]
-    return videos + audio
-
-
 async def _download_fitting_quality(
-    status: Message,
     url: str,
     option: QualityOption,
     job,
-    lang: str,
-    on_progress,
-    progress_state: dict[str, Any],
 ) -> tuple[DownloadResult, QualityOption]:
     current = option
     tried: set[str] = set()
     cache_url = normalize_media_url(job.info.url or url)
     while True:
         tried.add(current.key)
-        progress_state["percent"] = 0
-        progress_state["stage"] = "download"
         try:
             result = await download_quality(
                 url,
                 current,
                 job.info.title,
-                progress=on_progress,
                 cancelled=lambda: job.cancelled,
             )
             return result, current
@@ -406,21 +307,10 @@ async def _download_fitting_quality(
             ]
             if not candidates:
                 raise
-            next_option = candidates[0]
-            await _safe_edit(
-                status,
-                t(
-                    "fallback_quality",
-                    lang,
-                    quality=html.escape(_quality_label(current, lang)),
-                    fallback=html.escape(_quality_label(next_option, lang)),
-                ),
-            )
-            current = next_option
+            current = candidates[0]
 
 
 async def _run_gallery(status: Message, job, lang: str) -> None:
-    await _safe_edit(status, t("sending", lang))
     results: list[DownloadResult] = []
     try:
         async with download_slots:
@@ -430,7 +320,19 @@ async def _run_gallery(status: Message, job, lang: str) -> None:
                 results.append(await download_gallery_item(item))
 
         if len(results) == 1:
-            await _send_result(status, results[0], "post", job.info.platform, lang)
+            sent = await _send_result(status, results[0], "post", job.info.platform)
+            file_id = _file_id_from_message(sent, results[0].kind)
+            if file_id:
+                await db.remember_sent_media(
+                    normalize_media_url(job.info.url),
+                    file_id,
+                    results[0].kind,
+                    title=results[0].title,
+                    duration=results[0].duration,
+                    width=results[0].width,
+                    height=results[0].height,
+                    file_size=results[0].filesize,
+                )
         else:
             media = []
             for index, result in enumerate(results):
@@ -459,17 +361,30 @@ async def _run_gallery(status: Message, job, lang: str) -> None:
             quality="post",
             file_size=total_size,
         )
-        await _safe_edit(status, t("done", lang))
     except MediaError as exc:
         await db.add_event(job.user_id, "download_fail", platform=job.info.platform, quality="post")
-        await _safe_edit(status, _error_text(exc.code, lang))
+        await status.answer(_error_text(exc.code, lang))
     except Exception:
         logger.exception("Gallery download crashed")
         await db.add_event(job.user_id, "download_fail", platform=job.info.platform, quality="post")
-        await _safe_edit(status, t("failed", lang))
+        await status.answer(t("failed", lang))
     finally:
         for result in results:
             cleanup_result(result)
+
+
+def _file_id_from_message(message: Message | None, kind: str) -> str | None:
+    if message is None:
+        return None
+    if kind == "audio" and message.audio:
+        return message.audio.file_id
+    if kind == "photo" and message.photo:
+        return message.photo[-1].file_id
+    if message.video:
+        return message.video.file_id
+    if message.document:
+        return message.document.file_id
+    return None
 
 
 async def _send_result(
@@ -477,8 +392,7 @@ async def _send_result(
     result: DownloadResult,
     quality: str,
     platform: str,
-    lang: str,
-) -> None:
+) -> Message:
     quality_caption = f"{quality}p" if quality.isdigit() else quality
     caption = (
         f"<b>{html.escape(result.title)}</b>\n"
@@ -486,13 +400,11 @@ async def _send_result(
     )
     file = FSInputFile(result.path)
     if result.kind == "audio":
-        await status.answer_audio(audio=file, caption=caption, title=result.title)
-        return
+        return await status.answer_audio(audio=file, caption=caption, title=result.title)
     if result.kind == "photo":
-        await status.answer_photo(photo=file, caption=caption)
-        return
+        return await status.answer_photo(photo=file, caption=caption)
     try:
-        await status.answer_video(
+        return await status.answer_video(
             video=file,
             caption=caption,
             duration=result.duration,
@@ -502,4 +414,20 @@ async def _send_result(
         )
     except Exception:
         logger.info("send_video failed, sending as document")
-        await status.answer_document(document=FSInputFile(result.path), caption=caption)
+        return await status.answer_document(document=FSInputFile(result.path), caption=caption)
+
+
+@router.callback_query(F.data.startswith("x:"))
+async def cb_cancel(callback: CallbackQuery, lang: str = "ru") -> None:
+    job_id = (callback.data or "").split(":")[1]
+    job = jobs.get(job_id)
+    if job and callback.from_user and job.user_id == callback.from_user.id:
+        job.cancelled = True
+        jobs.drop(job_id)
+        jobs.mark_free(callback.from_user.id)
+    elif callback.from_user:
+        jobs.cancel_user(callback.from_user.id)
+        jobs.mark_free(callback.from_user.id)
+    if callback.message:
+        await _safe_edit(callback.message, t("cancelled", lang))
+    await callback.answer()
