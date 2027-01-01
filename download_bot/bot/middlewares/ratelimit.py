@@ -3,9 +3,8 @@ from typing import Any, Awaitable, Callable
 from aiogram import BaseMiddleware
 from aiogram.types import Message, TelegramObject
 
-from bot.i18n import cooldown_text
+from bot.i18n import too_often_text
 from bot.services.cooldown import cooldown
-from bot.services.jobs import jobs
 from bot.services.urls import extract_url
 
 
@@ -26,14 +25,10 @@ class LinkRateLimitMiddleware(BaseMiddleware):
         if not extract_url(message.text or message.caption):
             return await handler(event, data)
 
-        # Пока текущая ссылка не закончена, новую не принимаем и не тратим лимит.
-        if jobs.is_occupied(tg_user.id):
-            return await handler(event, data)
-
-        left = cooldown.remaining(tg_user.id)
+        left = cooldown.try_start(tg_user.id)
         if left > 0:
             lang = data.get("lang", "ru")
-            await message.answer(cooldown_text(lang, left))
+            await message.answer(too_often_text(lang, left))
             return None
 
         return await handler(event, data)

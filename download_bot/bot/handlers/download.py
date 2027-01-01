@@ -10,7 +10,6 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, FSInputFile, InputMediaPhoto, InputMediaVideo, Message
 
 from bot.i18n import cooldown_text, t
-from bot.services.cooldown import cooldown
 from bot.services.downloader import (
     DownloadResult,
     MediaError,
@@ -22,6 +21,7 @@ from bot.services.downloader import (
     pick_auto_quality,
 )
 from bot.services.jobs import jobs
+from bot.services.link_queue import link_queue
 from bot.services.urls import BadUrlError, assert_public_url, extract_url, normalize_media_url
 from config import LINK_COOLDOWN_SECONDS, MAX_CONCURRENT_DOWNLOADS
 from db.database import db
@@ -92,6 +92,11 @@ async def _show_cooldown(message: Message, lang: str) -> None:
         await notice.delete()
     except Exception:
         logger.debug("Could not delete cooldown message", exc_info=True)
+        try:
+            # Если удалить нельзя, убираем живой таймер, чтобы он не считал дальше 5 секунд.
+            await notice.edit_text(t("cooldown_done", lang))
+        except Exception:
+            logger.debug("Could not stop cooldown timer", exc_info=True)
 
 
 def fallback_qualities(
@@ -116,6 +121,7 @@ def fallback_qualities(
 async def cmd_cancel(message: Message, lang: str = "ru") -> None:
     if not message.from_user:
         return
+    link_queue.cancel(message.from_user.id)
     jobs.cancel_user(message.from_user.id)
     jobs.mark_free(message.from_user.id)
     await message.answer(t("cancelled", lang))
@@ -136,11 +142,16 @@ async def on_link(message: Message, lang: str = "ru") -> None:
         await message.answer(t("need_link", lang))
         return
 
-    if jobs.is_occupied(message.from_user.id):
-        await message.answer(t("busy", lang))
+    asyncio.create_task(_show_cooldown(message, lang))
+    user_id = message.from_user.id
+    await link_queue.submit(user_id, lambda: _process_queued_link(message, url, lang, user_id))
+
+
+async def _process_queued_link(message: Message, url: str, lang: str, user_id: int) -> None:
+    if link_queue.is_cancelled(user_id):
         return
 
-    jobs.mark_busy(message.from_user.id)
+    jobs.mark_busy(user_id)
     stop_action = asyncio.Event()
     action_task = asyncio.create_task(_keep_upload_action(message, stop_action, "video"))
     try:
@@ -148,9 +159,7 @@ async def on_link(message: Message, lang: str = "ru") -> None:
     finally:
         stop_action.set()
         action_task.cancel()
-        jobs.mark_free(message.from_user.id)
-        cooldown.start(message.from_user.id, LINK_COOLDOWN_SECONDS)
-        asyncio.create_task(_show_cooldown(message, lang))
+        jobs.mark_free(user_id)
 
 
 async def _handle_link(message: Message, url: str, lang: str) -> None:
@@ -470,10 +479,12 @@ async def cb_cancel(callback: CallbackQuery, lang: str = "ru") -> None:
     job_id = (callback.data or "").split(":")[1]
     job = jobs.get(job_id)
     if job and callback.from_user and job.user_id == callback.from_user.id:
+        link_queue.cancel(callback.from_user.id)
         job.cancelled = True
         jobs.drop(job_id)
         jobs.mark_free(callback.from_user.id)
     elif callback.from_user:
+        link_queue.cancel(callback.from_user.id)
         jobs.cancel_user(callback.from_user.id)
         jobs.mark_free(callback.from_user.id)
     if callback.message:
