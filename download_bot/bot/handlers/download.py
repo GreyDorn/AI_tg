@@ -156,6 +156,7 @@ async def on_link(message: Message, lang: str = "ru") -> None:
 async def _handle_link(message: Message, url: str, lang: str) -> None:
     assert message.from_user is not None
     cache_key = normalize_media_url(url)
+    await db.add_event(message.from_user.id, "link", url=url)
     cached = await db.get_sent_media(cache_key)
     if cached and await _send_cached(message, cached, cache_key):
         await db.add_event(
@@ -163,6 +164,7 @@ async def _handle_link(message: Message, url: str, lang: str) -> None:
             "download_ok",
             quality="cache",
             file_size=cached.get("file_size") if isinstance(cached.get("file_size"), int) else None,
+            url=url,
         )
         return
 
@@ -170,16 +172,17 @@ async def _handle_link(message: Message, url: str, lang: str) -> None:
         await assert_public_url(url)
         info = await extract_media(url)
     except BadUrlError as exc:
-        await db.add_event(message.from_user.id, "download_fail", platform=None)
-        await message.answer(_error_text(exc.args[0] if exc.args else "bad_url", lang))
+        code = exc.args[0] if exc.args else "bad_url"
+        await db.add_event(message.from_user.id, "download_fail", platform=None, url=url, error=str(code))
+        await message.answer(_error_text(str(code), lang))
         return
     except MediaError as exc:
-        await db.add_event(message.from_user.id, "download_fail")
+        await db.add_event(message.from_user.id, "download_fail", url=url, error=exc.code)
         await message.answer(_error_text(exc.code, lang))
         return
     except Exception:
         logger.exception("Unexpected extract error")
-        await db.add_event(message.from_user.id, "download_fail")
+        await db.add_event(message.from_user.id, "download_fail", url=url, error="failed")
         await message.answer(t("failed", lang))
         return
 
@@ -188,11 +191,16 @@ async def _handle_link(message: Message, url: str, lang: str) -> None:
     if hidden:
         info.qualities = [item for item in info.qualities if item.key not in hidden]
     if info.media_type != "gallery" and not info.qualities:
-        await db.add_event(message.from_user.id, "download_fail", platform=info.platform)
+        await db.add_event(
+            message.from_user.id,
+            "download_fail",
+            platform=info.platform,
+            url=url,
+            error="too_large",
+        )
         await message.answer(t("too_large", lang))
         return
 
-    await db.add_event(message.from_user.id, "link", platform=info.platform)
     job = jobs.create(message.from_user.id, message.chat.id, info)
     try:
         if info.media_type == "gallery":
@@ -200,7 +208,13 @@ async def _handle_link(message: Message, url: str, lang: str) -> None:
             return
         option = pick_auto_quality(info.qualities)
         if option is None:
-            await db.add_event(message.from_user.id, "download_fail", platform=info.platform)
+            await db.add_event(
+                message.from_user.id,
+                "download_fail",
+                platform=info.platform,
+                url=url,
+                error="too_large",
+            )
             await message.answer(t("too_large", lang))
             return
         await db.add_event(
@@ -271,6 +285,7 @@ async def _run_download(
             platform=job.info.platform,
             quality=sent_option.key,
             file_size=result.filesize,
+            url=url,
         )
     except MediaError as exc:
         await db.add_event(
@@ -278,6 +293,8 @@ async def _run_download(
             "download_fail",
             platform=job.info.platform,
             quality=sent_option.key,
+            url=url,
+            error=exc.code,
         )
         await status.answer(_error_text(exc.code, lang))
     except Exception:
@@ -287,6 +304,8 @@ async def _run_download(
             "download_fail",
             platform=job.info.platform,
             quality=sent_option.key,
+            url=url,
+            error="failed",
         )
         await status.answer(t("failed", lang))
     finally:
@@ -377,13 +396,28 @@ async def _run_gallery(status: Message, job, lang: str) -> None:
             platform=job.info.platform,
             quality="post",
             file_size=total_size,
+            url=job.info.url,
         )
     except MediaError as exc:
-        await db.add_event(job.user_id, "download_fail", platform=job.info.platform, quality="post")
+        await db.add_event(
+            job.user_id,
+            "download_fail",
+            platform=job.info.platform,
+            quality="post",
+            url=job.info.url,
+            error=exc.code,
+        )
         await status.answer(_error_text(exc.code, lang))
     except Exception:
         logger.exception("Gallery download crashed")
-        await db.add_event(job.user_id, "download_fail", platform=job.info.platform, quality="post")
+        await db.add_event(
+            job.user_id,
+            "download_fail",
+            platform=job.info.platform,
+            quality="post",
+            url=job.info.url,
+            error="failed",
+        )
         await status.answer(t("failed", lang))
     finally:
         for result in results:

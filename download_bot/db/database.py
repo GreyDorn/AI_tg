@@ -94,6 +94,15 @@ class Database:
             """
         )
         await self._conn.commit()
+        await self._ensure_column("events", "url", "TEXT")
+        await self._ensure_column("events", "error", "TEXT")
+
+    async def _ensure_column(self, table: str, column: str, definition: str) -> None:
+        async with self.conn.execute(f"PRAGMA table_info({table})") as cursor:
+            columns = {str(row["name"]) for row in await cursor.fetchall()}
+        if column not in columns:
+            await self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            await self.conn.commit()
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -163,15 +172,32 @@ class Database:
         platform: str | None = None,
         quality: str | None = None,
         file_size: int | None = None,
+        url: str | None = None,
+        error: str | None = None,
     ) -> None:
         await self.conn.execute(
             """
-            INSERT INTO events(user_id, event_type, platform, quality, file_size, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO events(user_id, event_type, platform, quality, file_size, url, error, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (user_id, event_type, platform, quality, file_size, _iso(utcnow())),
+            (user_id, event_type, platform, quality, file_size, url, error, _iso(utcnow())),
         )
         await self.conn.commit()
+
+    async def get_failed_links(self, days: int = 1, limit: int = 20) -> list[tuple[str, str, str]]:
+        since = _iso(utcnow() - timedelta(days=days))
+        async with self.conn.execute(
+            """
+            SELECT COALESCE(url, ''), COALESCE(platform, ''), COALESCE(error, 'failed')
+            FROM events
+            WHERE event_type = 'download_fail' AND created_at >= ?
+            ORDER BY id DESC
+            LIMIT ?
+            """,
+            (since, limit),
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [(str(row[0]), str(row[1]), str(row[2])) for row in rows]
 
     async def remember_oversized(
         self,
