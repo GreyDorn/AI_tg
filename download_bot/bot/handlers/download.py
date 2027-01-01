@@ -29,6 +29,23 @@ from db.database import db
 router = Router()
 logger = logging.getLogger(__name__)
 download_slots = asyncio.Semaphore(MAX_CONCURRENT_DOWNLOADS)
+_bot_username: str | None = None
+
+
+async def _bot_link(message: Message) -> str:
+    global _bot_username
+    if not _bot_username:
+        me = await message.bot.get_me()
+        _bot_username = me.username or "senddownload_bot"
+    return f'<a href="https://t.me/{html.escape(_bot_username)}">@{html.escape(_bot_username)}</a>'
+
+
+async def _caption(message: Message, title: str, extra: str | None = None) -> str:
+    lines = [f"<b>{html.escape(title)}</b>"]
+    if extra:
+        lines.append(html.escape(extra))
+    lines.append(await _bot_link(message))
+    return "\n".join(lines)
 
 
 def _error_text(code: str, lang: str) -> str:
@@ -200,8 +217,7 @@ async def _handle_link(message: Message, url: str, lang: str) -> None:
 async def _send_cached(message: Message, cached: dict[str, object], cache_key: str) -> bool:
     file_id = str(cached["file_id"])
     kind = str(cached["kind"])
-    title = html.escape(str(cached.get("title") or "media"))
-    caption = f"<b>{title}</b>"
+    caption = await _caption(message, str(cached.get("title") or "media"))
     try:
         if kind == "audio":
             await message.answer_audio(audio=file_id, caption=caption, title=str(cached.get("title") or "audio"))
@@ -335,8 +351,9 @@ async def _run_gallery(status: Message, job, lang: str) -> None:
                 )
         else:
             media = []
+            gallery_caption = await _caption(status, job.info.title)
             for index, result in enumerate(results):
-                caption = html.escape(job.info.title) if index == 0 else None
+                caption = gallery_caption if index == 0 else None
                 file = FSInputFile(result.path)
                 if result.kind == "photo":
                     media.append(InputMediaPhoto(media=file, caption=caption))
@@ -394,10 +411,7 @@ async def _send_result(
     platform: str,
 ) -> Message:
     quality_caption = f"{quality}p" if quality.isdigit() else quality
-    caption = (
-        f"<b>{html.escape(result.title)}</b>\n"
-        f"{html.escape(platform)} · {html.escape(quality_caption)}"
-    )
+    caption = await _caption(status, result.title, f"{platform} · {quality_caption}")
     file = FSInputFile(result.path)
     if result.kind == "audio":
         return await status.answer_audio(audio=file, caption=caption, title=result.title)
