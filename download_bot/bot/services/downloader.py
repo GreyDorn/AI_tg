@@ -31,6 +31,7 @@ from config import (
     MAX_GALLERY_ITEMS,
     PROXY_URL,
     TELEGRAM_FILE_LIMIT,
+    YOUTUBE_EXTRACT_TIMEOUT_SECONDS,
 )
 
 logger = logging.getLogger(__name__)
@@ -661,9 +662,10 @@ async def extract_media(url: str) -> MediaInfo:
     try:
         if is_youtube:
             # Обычные клиенты YouTube сейчас часто отвечают проверкой «я не бот».
+            # JS-проверка ролика на сервере занимает около 30 секунд, поэтому ждём дольше.
             return await asyncio.wait_for(
                 _extract_with_ytdlp(url, youtube_client="web_embedded"),
-                timeout=25,
+                timeout=YOUTUBE_EXTRACT_TIMEOUT_SECONDS,
             )
         try:
             return await _extract_with_ytdlp(url)
