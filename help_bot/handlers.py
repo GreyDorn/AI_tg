@@ -296,7 +296,7 @@ async def _answer_with_ai(message: Message, profile: store.Profile, text: str) -
     await store.add_chat(profile.user_id, "user", text)
     await store.add_chat(profile.user_id, "assistant", answer)
     await _delete_notice(notice)
-    await send(escape(answer), keyboards.menu_keyboard())
+    await send(escape(answer), None)
 
 
 async def _delete_notice(notice: Message) -> None:
