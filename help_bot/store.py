@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 
 import aiosqlite
 
@@ -29,7 +30,22 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 )
 """
 
-_HISTORY_LIMIT = 8
+_HISTORY_LIMIT = 30
+
+_STATS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS user_stats (
+    user_id INTEGER PRIMARY KEY,
+    username TEXT NOT NULL DEFAULT '',
+    full_name TEXT NOT NULL DEFAULT '',
+    requests_total INTEGER NOT NULL DEFAULT 0,
+    requests_today INTEGER NOT NULL DEFAULT 0,
+    buttons_total INTEGER NOT NULL DEFAULT 0,
+    today TEXT NOT NULL DEFAULT '',
+    last_seen TEXT NOT NULL DEFAULT '',
+    memory_full INTEGER NOT NULL DEFAULT 0,
+    dropped_messages INTEGER NOT NULL DEFAULT 0
+)
+"""
 
 
 @dataclass
@@ -51,6 +67,18 @@ async def init_db() -> None:
     async with aiosqlite.connect(HELP_BOT_DB) as db:
         await db.execute(_SCHEMA)
         await db.execute(_CHAT_SCHEMA)
+        await db.execute(_STATS_SCHEMA)
+        await db.execute(
+            """
+            INSERT OR IGNORE INTO user_stats (user_id, requests_total, requests_today, today)
+            SELECT
+                p.user_id,
+                (SELECT COUNT(*) FROM chat_messages c WHERE c.user_id = p.user_id AND c.role = 'user'),
+                0,
+                ''
+            FROM profiles p
+            """
+        )
         await db.commit()
 
 
@@ -112,11 +140,77 @@ async def save(profile: Profile) -> None:
         await db.commit()
 
 
+def _today() -> str:
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+
+
+async def touch_user(user_id: int, username: str = "", full_name: str = "") -> None:
+    today = _today()
+    async with aiosqlite.connect(HELP_BOT_DB) as db:
+        await db.execute(
+            """
+            INSERT INTO user_stats (user_id, username, full_name, today, last_seen)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                username = CASE WHEN excluded.username != '' THEN excluded.username ELSE user_stats.username END,
+                full_name = CASE WHEN excluded.full_name != '' THEN excluded.full_name ELSE user_stats.full_name END,
+                last_seen = excluded.last_seen,
+                requests_today = CASE WHEN user_stats.today = excluded.today THEN user_stats.requests_today ELSE 0 END,
+                today = excluded.today
+            """,
+            (user_id, username, full_name, today, _now()),
+        )
+        await db.commit()
+
+
+async def add_request(user_id: int) -> None:
+    today = _today()
+    async with aiosqlite.connect(HELP_BOT_DB) as db:
+        await db.execute(
+            """
+            INSERT INTO user_stats (user_id, requests_total, requests_today, today, last_seen)
+            VALUES (?, 1, 1, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                requests_total = user_stats.requests_total + 1,
+                requests_today = CASE WHEN user_stats.today = excluded.today THEN user_stats.requests_today + 1 ELSE 1 END,
+                today = excluded.today,
+                last_seen = excluded.last_seen
+            """,
+            (user_id, today, _now()),
+        )
+        await db.commit()
+
+
+async def add_button(user_id: int) -> None:
+    async with aiosqlite.connect(HELP_BOT_DB) as db:
+        await db.execute(
+            """
+            INSERT INTO user_stats (user_id, buttons_total, today, last_seen)
+            VALUES (?, 1, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET
+                buttons_total = user_stats.buttons_total + 1,
+                last_seen = excluded.last_seen
+            """,
+            (user_id, _today(), _now()),
+        )
+        await db.commit()
+
+
 async def add_chat(user_id: int, role: str, content: str) -> None:
     text = content.strip()
     if not text:
         return
     async with aiosqlite.connect(HELP_BOT_DB) as db:
+        cursor = await db.execute(
+            "SELECT COUNT(*) FROM chat_messages WHERE user_id = ?",
+            (user_id,),
+        )
+        before_row = await cursor.fetchone()
+        before = int(before_row[0]) if before_row else 0
         await db.execute(
             "INSERT INTO chat_messages (user_id, role, content) VALUES (?, ?, ?)",
             (user_id, role, text[:2000]),
@@ -134,6 +228,24 @@ async def add_chat(user_id: int, role: str, content: str) -> None:
             """,
             (user_id, user_id, _HISTORY_LIMIT),
         )
+        cursor = await db.execute(
+            "SELECT COUNT(*) FROM chat_messages WHERE user_id = ?",
+            (user_id,),
+        )
+        count_row = await cursor.fetchone()
+        stored = int(count_row[0]) if count_row else 0
+        dropped = max(0, before + 1 - stored)
+        if dropped:
+            await db.execute(
+                """
+                INSERT INTO user_stats (user_id, memory_full, dropped_messages, today, last_seen)
+                VALUES (?, 1, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    memory_full = 1,
+                    dropped_messages = user_stats.dropped_messages + excluded.dropped_messages
+                """,
+                (user_id, dropped, _today(), _now()),
+            )
         await db.commit()
 
 
@@ -151,3 +263,38 @@ async def recent_chat(user_id: int) -> list[tuple[str, str]]:
         rows = await cursor.fetchall()
     rows.reverse()
     return [(str(role), str(content)) for role, content in rows]
+
+
+async def report_rows() -> list[dict]:
+    today = _today()
+    async with aiosqlite.connect(HELP_BOT_DB) as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute(
+            """
+            SELECT
+                p.user_id,
+                p.current_city,
+                p.home_city,
+                COALESCE(s.username, '') AS username,
+                COALESCE(s.full_name, '') AS full_name,
+                COALESCE(s.requests_total, 0) AS requests_total,
+                CASE WHEN s.today = ? THEN COALESCE(s.requests_today, 0) ELSE 0 END AS requests_today,
+                COALESCE(s.buttons_total, 0) AS buttons_total,
+                COALESCE(s.last_seen, '') AS last_seen,
+                COALESCE(s.memory_full, 0) AS memory_full,
+                COALESCE(s.dropped_messages, 0) AS dropped_messages,
+                (
+                    SELECT COUNT(*) FROM chat_messages c WHERE c.user_id = p.user_id
+                ) AS stored_messages
+            FROM profiles p
+            LEFT JOIN user_stats s ON s.user_id = p.user_id
+            ORDER BY requests_total DESC, p.user_id
+            """,
+            (today,),
+        )
+        rows = await cursor.fetchall()
+    return [dict(row) for row in rows]
+
+
+def history_limit() -> int:
+    return _HISTORY_LIMIT

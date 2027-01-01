@@ -208,6 +208,7 @@ async def cmd_start(message: Message, bot: Bot) -> None:
     if message.from_user is None:
         return
     send = _sender_from_message(message)
+    await store.touch_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "")
     profile = await store.get_or_create(message.from_user.id)
     profile.waiting = ""
     await store.save(profile)
@@ -221,6 +222,8 @@ async def on_subscribe_check(callback: CallbackQuery, bot: Bot) -> None:
     if callback.from_user is None:
         return
     send = _sender_from_callback(callback)
+    await store.touch_user(callback.from_user.id, callback.from_user.username or "", callback.from_user.full_name or "")
+    await store.add_button(callback.from_user.id)
     if await _allow_dialog(bot, callback.from_user.id, send):
         await _show_menu(send)
 
@@ -233,6 +236,8 @@ async def on_menu(callback: CallbackQuery, bot: Bot) -> None:
     send = _sender_from_callback(callback)
     if not await _allow_dialog(bot, callback.from_user.id, send):
         return
+    await store.touch_user(callback.from_user.id, callback.from_user.username or "", callback.from_user.full_name or "")
+    await store.add_button(callback.from_user.id)
     profile = await store.get_or_create(callback.from_user.id)
     await _handle_menu(send, profile, callback.data.split(":", 1)[1])
 
@@ -245,6 +250,8 @@ async def on_choice(callback: CallbackQuery, bot: Bot) -> None:
     send = _sender_from_callback(callback)
     if not await _allow_dialog(bot, callback.from_user.id, send):
         return
+    await store.touch_user(callback.from_user.id, callback.from_user.username or "", callback.from_user.full_name or "")
+    await store.add_button(callback.from_user.id)
     profile = await store.get_or_create(callback.from_user.id)
     await _handle_choice(send, profile, callback.data)
 
@@ -313,6 +320,8 @@ async def on_text(message: Message, bot: Bot) -> None:
     send = _sender_from_message(message)
     if not await _allow_dialog(bot, message.from_user.id, send):
         return
+    await store.touch_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "")
+    await store.add_request(message.from_user.id)
     await _handle_user_text(message, message.text.strip())
 
 
@@ -323,6 +332,8 @@ async def on_voice(message: Message, bot: Bot) -> None:
     send = _sender_from_message(message)
     if not await _allow_dialog(bot, message.from_user.id, send):
         return
+    await store.touch_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "")
+    await store.add_request(message.from_user.id)
 
     media = message.voice or message.audio
     if media is None:

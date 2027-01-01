@@ -10,8 +10,8 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 
-from config import HELP_BOT_TOKEN
-from help_bot import ai, store, subscription
+from config import HELP_ADMIN_ID, HELP_BOT_TOKEN
+from help_bot import ai, report, store, subscription
 from help_bot.handlers import router
 
 logging.basicConfig(
@@ -38,6 +38,11 @@ async def main() -> None:
 
     dp = Dispatcher()
     dp.include_router(router)
+    if HELP_ADMIN_ID:
+        asyncio.create_task(report.report_loop(bot))
+        logger.info("Ежедневный отчёт администратору включён")
+    else:
+        logger.warning("Ежедневный отчёт выключен: не задан HELP_ADMIN_ID")
     logger.info("Бот «Домой» запущен")
     try:
         await dp.start_polling(bot)

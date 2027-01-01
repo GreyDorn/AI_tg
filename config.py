@@ -272,6 +272,8 @@ LLM_GATEWAY_URL: str = os.getenv("LLM_GATEWAY_URL", "")
 HELP_BOT_TOKEN: str = os.getenv("HELP_BOT_TOKEN", "")
 HELP_BOT_DB: str = os.getenv("HELP_BOT_DB", "help_bot.db")
 HELP_REQUIRED_CHANNEL: str = os.getenv("HELP_REQUIRED_CHANNEL", "vahtovikru").strip().lstrip("@")
+HELP_ADMIN_ID: int = int(os.getenv("HELP_ADMIN_ID", os.getenv("ADMIN_ID", "0")))
+HELP_REPORT_HOUR_UTC: int = int(os.getenv("HELP_REPORT_HOUR_UTC", "6"))
 
 # Growth automation
 DAILY_REMINDER_ENABLED: bool = os.getenv("DAILY_REMINDER_ENABLED", "true").lower() in ("1", "true", "yes")
