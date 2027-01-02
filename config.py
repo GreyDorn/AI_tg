@@ -276,6 +276,10 @@ HELP_REQUIRED_CHANNEL: str = os.getenv("HELP_REQUIRED_CHANNEL", "vahtovikru").st
 HELP_ADMIN_ID: int = int(os.getenv("HELP_ADMIN_ID", os.getenv("ADMIN_ID", "0")))
 HELP_REPORT_HOUR_UTC: int = int(os.getenv("HELP_REPORT_HOUR_UTC", "6"))
 
+# MAX help bot. Отдельный токен и отдельная база, чтобы не смешать людей из Telegram и MAX.
+HELP_MAX_BOT_TOKEN: str = os.getenv("HELP_MAX_BOT_TOKEN", "")
+HELP_MAX_API_URL: str = os.getenv("HELP_MAX_API_URL", "https://platform-api2.max.ru")
+
 # Growth automation
 DAILY_REMINDER_ENABLED: bool = os.getenv("DAILY_REMINDER_ENABLED", "true").lower() in ("1", "true", "yes")
 DAILY_REMINDER_HOUR_UTC: int = int(os.getenv("DAILY_REMINDER_HOUR_UTC", "9"))
