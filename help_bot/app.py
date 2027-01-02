@@ -1,4 +1,4 @@
-"""Telegram help bot «Домой»."""
+"""Telegram bot that helps shift workers with travel, employers, and work questions."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 
-from config import HELP_BOT_TOKEN
-from help_bot import store, subscription
+from config import HELP_ADMIN_ID, HELP_BOT_TOKEN
+from help_bot import ai, report, store, subscription
 from help_bot.handlers import router
 
 logging.basicConfig(
@@ -30,11 +30,29 @@ async def main() -> None:
     bot = Bot(token=HELP_BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     me = await bot.get_me()
     logger.info("Бот Telegram: %s (@%s)", me.full_name, me.username)
+    try:
+        await bot.set_my_name("Помощь вахтовику")
+        await bot.set_my_short_description("Дорога, работодатель и вопросы по работе.")
+        await bot.set_my_description(
+            "Бот помогает вахтовику проверить работодателя, добраться до работы и домой "
+            "и разобраться в вопросах по работе."
+        )
+    except Exception:
+        logger.exception("Не удалось обновить имя бота")
     await subscription.ensure_bot_can_check(bot)
+    if ai.is_configured():
+        logger.info("Нейросеть подключена: %s", ai.provider_name())
+    else:
+        logger.warning("Нейросеть не подключена: в .env нет ключа Grok или запасного ключа")
 
     dp = Dispatcher()
     dp.include_router(router)
-    logger.info("Бот «Домой» запущен")
+    if HELP_ADMIN_ID:
+        asyncio.create_task(report.report_loop(bot))
+        logger.info("Ежедневный отчёт администратору включён")
+    else:
+        logger.warning("Ежедневный отчёт выключен: не задан HELP_ADMIN_ID")
+    logger.info("Бот помощи вахтовику запущен")
     try:
         await dp.start_polling(bot)
     finally:
