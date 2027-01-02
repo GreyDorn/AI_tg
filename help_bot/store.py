@@ -131,6 +131,19 @@ async def init_db(db_path: str | None = None) -> None:
             FROM profiles p
             """
         )
+        cursor = await db.execute("SELECT COUNT(*) FROM request_log")
+        logged = await cursor.fetchone()
+        if logged and int(logged[0]) == 0:
+            await db.execute(
+                """
+                INSERT INTO request_log (user_id, day, created_at, text)
+                SELECT user_id, ?, 'из памяти разговора', content
+                FROM chat_messages
+                WHERE role = 'user'
+                ORDER BY id
+                """,
+                (_today(),),
+            )
         await db.commit()
 
 
