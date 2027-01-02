@@ -78,12 +78,37 @@ class Profile:
         return bool(self.current_city and self.home_city)
 
 
+async def _ensure_greeted_column(db: aiosqlite.Connection) -> None:
+    cursor = await db.execute("PRAGMA table_info(profiles)")
+    columns = {row[1] for row in await cursor.fetchall()}
+    if "greeted" not in columns:
+        await db.execute("ALTER TABLE profiles ADD COLUMN greeted INTEGER NOT NULL DEFAULT 0")
+
+
+async def was_greeted(user_id: int) -> bool:
+    async with aiosqlite.connect(HELP_BOT_DB) as db:
+        cursor = await db.execute("SELECT greeted FROM profiles WHERE user_id = ?", (user_id,))
+        row = await cursor.fetchone()
+    return bool(row and row[0])
+
+
+async def mark_greeted(user_id: int) -> None:
+    async with aiosqlite.connect(HELP_BOT_DB) as db:
+        await db.execute(
+            "INSERT INTO profiles (user_id, greeted) VALUES (?, 1) "
+            "ON CONFLICT(user_id) DO UPDATE SET greeted = 1",
+            (user_id,),
+        )
+        await db.commit()
+
+
 async def init_db() -> None:
     async with aiosqlite.connect(HELP_BOT_DB) as db:
         await db.execute(_SCHEMA)
         await db.execute(_CHAT_SCHEMA)
         await db.execute(_STATS_SCHEMA)
         await db.execute(_AI_USAGE_SCHEMA)
+        await _ensure_greeted_column(db)
         await db.execute(
             """
             INSERT OR IGNORE INTO user_stats (user_id, requests_total, requests_today, today)

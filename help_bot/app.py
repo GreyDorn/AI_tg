@@ -1,4 +1,4 @@
-"""Telegram bot for company reviews and reliability checks."""
+"""Telegram bot that helps shift workers with travel, employers, and work questions."""
 
 from __future__ import annotations
 
@@ -31,11 +31,11 @@ async def main() -> None:
     me = await bot.get_me()
     logger.info("Бот Telegram: %s (@%s)", me.full_name, me.username)
     try:
-        await bot.set_my_name("Отзывы о компаниях")
-        await bot.set_my_short_description("Отзывы о компаниях и проверка их добросовестности.")
+        await bot.set_my_name("Помощь вахтовику")
+        await bot.set_my_short_description("Дорога, работодатель и вопросы по работе.")
         await bot.set_my_description(
-            "Бот отвечает только про отзывы о компаниях и их добросовестность. "
-            "Напишите название компании."
+            "Бот помогает вахтовику проверить работодателя, добраться до работы и домой "
+            "и разобраться в вопросах по работе."
         )
     except Exception:
         logger.exception("Не удалось обновить имя бота")
@@ -43,7 +43,7 @@ async def main() -> None:
     if ai.is_configured():
         logger.info("Нейросеть подключена: %s", ai.provider_name())
     else:
-        logger.warning("Нейросеть не подключена: в .env нет ключа Groq, Gemini, OpenRouter или DeepSeek")
+        logger.warning("Нейросеть не подключена: в .env нет ключа Grok или запасного ключа")
 
     dp = Dispatcher()
     dp.include_router(router)
@@ -52,7 +52,7 @@ async def main() -> None:
         logger.info("Ежедневный отчёт администратору включён")
     else:
         logger.warning("Ежедневный отчёт выключен: не задан HELP_ADMIN_ID")
-    logger.info("Бот проверки компаний запущен")
+    logger.info("Бот помощи вахтовику запущен")
     try:
         await dp.start_polling(bot)
     finally:

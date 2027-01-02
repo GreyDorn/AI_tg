@@ -34,8 +34,9 @@ def subscribe_keyboard() -> InlineKeyboardMarkup:
 
 def menu_keyboard() -> InlineKeyboardMarkup:
     return _markup([
-        [_cb("Как проверить компанию", "menu:check")],
-        [_cb("Что настораживает", "menu:signs")],
+        [_cb("Проверить работодателя", "menu:check")],
+        [_cb("Как добраться", "menu:travel")],
+        [_cb("Юридический вопрос", "menu:legal")],
     ])
 
 

@@ -247,6 +247,7 @@ CHAT_SYSTEM_PROMPT = (
 BOT_TOKEN: str = os.getenv("BOT_TOKEN", "")
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
+XAI_API_KEY: str = os.getenv("XAI_API_KEY", "")
 ADMIN_ID: int = int(os.getenv("ADMIN_ID", "0"))
 OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
 OPENROUTER_PROBE_INTERVAL: int = int(os.getenv("OPENROUTER_PROBE_INTERVAL", "1800"))
