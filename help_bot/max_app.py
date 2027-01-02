@@ -8,7 +8,7 @@ import sys
 from collections import OrderedDict
 
 from config import HELP_MAX_BOT_TOKEN
-from help_bot import ai, max_api, store
+from help_bot import ai, max_api, max_subscription, store
 from help_bot.max_handlers import process_update
 
 logging.basicConfig(
@@ -67,6 +67,7 @@ async def main() -> None:
     me = await max_api.get_me()
     logger.info("Бот MAX: %s (@%s)", me.get("name"), me.get("username"))
     await max_api.set_commands()
+    await max_subscription.ensure_bot_can_check()
     if ai.is_configured():
         logger.info("Нейросеть подключена: %s", ai.provider_name())
     else:

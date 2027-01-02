@@ -21,3 +21,10 @@ def menu_keyboard() -> list[dict]:
 
 def back_menu_keyboard() -> list[dict]:
     return inline_keyboard([[_cb("В меню", "menu:home")]])
+
+
+def subscribe_keyboard(channel_url: str) -> list[dict]:
+    return inline_keyboard([
+        [{"type": "link", "text": "Открыть канал", "url": channel_url}],
+        [_cb("Я подписался", "sub:check")],
+    ])

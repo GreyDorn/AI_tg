@@ -150,6 +150,46 @@ async def answer_callback(callback_id: str, notification: str = "") -> None:
             logger.error("POST /answers %s: %s", resp.status, (await resp.text())[:500])
 
 
+async def get_chat(chat_id: int) -> dict[str, Any]:
+    session = await get_session()
+    async with session.get(
+        f"{HELP_MAX_API_URL}/chats/{chat_id}",
+        headers=_headers(),
+        timeout=aiohttp.ClientTimeout(total=15),
+    ) as resp:
+        resp.raise_for_status()
+        data = await resp.json()
+        return data if isinstance(data, dict) else {}
+
+
+async def get_my_membership(chat_id: int) -> dict[str, Any]:
+    session = await get_session()
+    async with session.get(
+        f"{HELP_MAX_API_URL}/chats/{chat_id}/members/me",
+        headers=_headers(),
+        timeout=aiohttp.ClientTimeout(total=15),
+    ) as resp:
+        resp.raise_for_status()
+        data = await resp.json()
+        return data if isinstance(data, dict) else {}
+
+
+async def get_members(chat_id: int, user_ids: list[int]) -> list[dict[str, Any]]:
+    session = await get_session()
+    async with session.get(
+        f"{HELP_MAX_API_URL}/chats/{chat_id}/members",
+        headers=_headers(),
+        params={"user_ids": ",".join(str(user_id) for user_id in user_ids)},
+        timeout=aiohttp.ClientTimeout(total=15),
+    ) as resp:
+        resp.raise_for_status()
+        data = await resp.json()
+        members = data.get("members") if isinstance(data, dict) else None
+        if not isinstance(members, list):
+            return []
+        return [item for item in members if isinstance(item, dict)]
+
+
 async def download_bytes(url: str) -> bytes:
     session = await get_session()
     async with session.get(url, timeout=aiohttp.ClientTimeout(total=40)) as resp:

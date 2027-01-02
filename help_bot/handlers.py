@@ -362,6 +362,7 @@ async def on_text(message: Message, bot: Bot) -> None:
     try:
         await store.touch_user(message.from_user.id, message.from_user.username or "", message.from_user.full_name or "")
         await store.add_request(message.from_user.id)
+        await store.add_user_text(message.from_user.id, message.text.strip())
         await _send_intro_if_needed(send, message.from_user.id)
         await _handle_user_text(message, message.text.strip())
     finally:
@@ -417,5 +418,6 @@ async def _handle_voice(message: Message, bot: Bot, send: Send) -> None:
         await send(texts.VOICE_EMPTY, keyboards.menu_keyboard())
         return
 
+    await store.add_user_text(message.from_user.id, text)
     await send(f"Я услышал: {text}", None)
     await _handle_user_text(message, text)

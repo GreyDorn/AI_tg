@@ -47,6 +47,16 @@ CREATE TABLE IF NOT EXISTS ai_usage (
 )
 """
 
+_REQUEST_LOG_SCHEMA = """
+CREATE TABLE IF NOT EXISTS request_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    day TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    text TEXT NOT NULL
+)
+"""
+
 _STATS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS user_stats (
     user_id INTEGER PRIMARY KEY,
@@ -102,12 +112,13 @@ async def mark_greeted(user_id: int) -> None:
         await db.commit()
 
 
-async def init_db() -> None:
-    async with aiosqlite.connect(HELP_BOT_DB) as db:
+async def init_db(db_path: str | None = None) -> None:
+    async with aiosqlite.connect(_db_path(db_path)) as db:
         await db.execute(_SCHEMA)
         await db.execute(_CHAT_SCHEMA)
         await db.execute(_STATS_SCHEMA)
         await db.execute(_AI_USAGE_SCHEMA)
+        await db.execute(_REQUEST_LOG_SCHEMA)
         await _ensure_greeted_column(db)
         await db.execute(
             """
@@ -241,6 +252,18 @@ async def add_button(user_id: int) -> None:
         await db.commit()
 
 
+async def add_user_text(user_id: int, text: str) -> None:
+    clean = " ".join(text.split())
+    if not clean:
+        return
+    async with aiosqlite.connect(HELP_BOT_DB) as db:
+        await db.execute(
+            "INSERT INTO request_log (user_id, day, created_at, text) VALUES (?, ?, ?, ?)",
+            (user_id, _today(), _now(), clean[:1000]),
+        )
+        await db.commit()
+
+
 async def add_chat(user_id: int, role: str, content: str) -> None:
     text = content.strip()
     if not text:
@@ -306,9 +329,13 @@ async def recent_chat(user_id: int) -> list[tuple[str, str]]:
     return [(str(role), str(content)) for role, content in rows]
 
 
-async def report_rows() -> list[dict]:
+def _db_path(db_path: str | None) -> str:
+    return db_path or HELP_BOT_DB
+
+
+async def report_rows(db_path: str | None = None) -> list[dict]:
     today = _today()
-    async with aiosqlite.connect(HELP_BOT_DB) as db:
+    async with aiosqlite.connect(_db_path(db_path)) as db:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute(
             """
@@ -392,9 +419,31 @@ async def add_ai_usage(
         await db.commit()
 
 
-async def ai_usage_today() -> dict | None:
-    async with aiosqlite.connect(HELP_BOT_DB) as db:
+async def ai_usage_today(db_path: str | None = None) -> dict | None:
+    async with aiosqlite.connect(_db_path(db_path)) as db:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute("SELECT * FROM ai_usage WHERE day = ?", (_today(),))
         row = await cursor.fetchone()
     return dict(row) if row else None
+
+
+async def requests_today(db_path: str | None = None) -> list[dict]:
+    async with aiosqlite.connect(_db_path(db_path)) as db:
+        db.row_factory = aiosqlite.Row
+        cursor = await db.execute(
+            """
+            SELECT
+                r.user_id,
+                r.created_at,
+                r.text,
+                COALESCE(s.full_name, '') AS full_name,
+                COALESCE(s.username, '') AS username
+            FROM request_log r
+            LEFT JOIN user_stats s ON s.user_id = r.user_id
+            WHERE r.day = ?
+            ORDER BY r.id
+            """,
+            (_today(),),
+        )
+        rows = await cursor.fetchall()
+    return [dict(row) for row in rows]

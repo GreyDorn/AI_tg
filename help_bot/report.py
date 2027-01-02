@@ -10,7 +10,7 @@ from pathlib import Path
 
 from aiogram import Bot
 
-from config import HELP_ADMIN_ID, HELP_REPORT_HOUR_UTC
+from config import HELP_ADMIN_ID, HELP_MAX_BOT_DB, HELP_REPORT_HOUR_UTC
 from help_bot import store
 
 logger = logging.getLogger(__name__)
@@ -63,13 +63,37 @@ def _ai_limit_lines(usage: dict | None) -> list[str]:
     return lines
 
 
-def build_report(rows: list[dict], usage: dict | None = None) -> str:
+def _request_lines(requests: list[dict]) -> list[str]:
+    lines = ["", "<b>Запросы пользователей сегодня</b>"]
+    if not requests:
+        lines.append("Сегодня пользователи ещё не писали вопросы.")
+        return lines
+    for item in requests:
+        name = item.get("full_name") or "без имени"
+        username = f" @{item['username']}" if item.get("username") else ""
+        text = str(item.get("text") or "")
+        if len(text) > 300:
+            text = text[:300].rstrip() + "…"
+        lines.append(
+            f"{escape(str(item.get('created_at') or ''))} "
+            f"{escape(str(name))}{escape(username)}: {escape(text)}"
+        )
+    return lines
+
+
+def build_report(
+    rows: list[dict],
+    usage: dict | None = None,
+    requests: list[dict] | None = None,
+    *,
+    title: str = "Отчёт бота помощи вахтовику",
+) -> str:
     limit = store.history_limit()
     full_users = [row for row in rows if int(row["memory_full"]) or int(row["stored_messages"]) >= limit]
     today_requests = sum(int(row["requests_today"]) for row in rows)
     total_requests = sum(int(row["requests_total"]) for row in rows)
     lines = [
-        "<b>Отчёт бота помощи вахтовику</b>",
+        f"<b>{escape(title)}</b>",
         "",
         f"Пользователей: {len(rows)}",
         f"Запросов сегодня: {today_requests}",
@@ -80,8 +104,8 @@ def build_report(rows: list[dict], usage: dict | None = None) -> str:
         lines.append(f"Память разговора превышена у {len(full_users)} чел.: старые сообщения удалялись.")
     else:
         lines.append("Память разговора не превышена: старые сообщения ещё не удалялись.")
-    lines.append(_server_memory())
     lines.extend(_ai_limit_lines(usage))
+    lines.extend(_request_lines(requests or []))
     lines.append("")
     if not rows:
         lines.append("Пока никто не писал боту.")
@@ -126,13 +150,25 @@ def split_report(text: str, limit: int = 3500) -> list[str]:
     return parts
 
 
+async def _bot_report(title: str, db_path: str | None = None) -> str:
+    if db_path and not Path(db_path).exists():
+        return f"<b>{escape(title)}</b>\n\nЭтот бот ещё не запускался, статистики пока нет."
+    if db_path:
+        await store.init_db(db_path)
+    rows = await store.report_rows(db_path)
+    usage = await store.ai_usage_today(db_path)
+    requests = await store.requests_today(db_path)
+    return build_report(rows, usage, requests, title=title)
+
+
 async def send_daily_report(bot: Bot) -> None:
     if not HELP_ADMIN_ID:
         logger.warning("Ежедневный отчёт не отправлен: не задан HELP_ADMIN_ID")
         return
-    rows = await store.report_rows()
-    usage = await store.ai_usage_today()
-    for part in split_report(build_report(rows, usage)):
+    telegram = await _bot_report("Telegram-бот помощи вахтовику")
+    maximum = await _bot_report("MAX-бот помощи вахтовику", HELP_MAX_BOT_DB)
+    text = telegram + "\n\n" + maximum + "\n\n" + _server_memory()
+    for part in split_report(text):
         await bot.send_message(HELP_ADMIN_ID, part, disable_web_page_preview=True)
     logger.info("Ежедневный отчёт отправлен администратору")
 

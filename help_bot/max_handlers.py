@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from html import escape
 
-from help_bot import ai, max_api, max_keyboards, store, texts, voice
+from help_bot import ai, max_api, max_keyboards, max_subscription, store, texts, voice
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +41,19 @@ async def _send(user_id: int, text: str, attachments: list[dict] | None = None) 
 async def _show_menu(user_id: int, extra: str = "") -> None:
     text = texts.WELCOME if not extra else extra
     await _send(user_id, text, max_keyboards.menu_keyboard())
+
+
+async def _ask_subscribe(user_id: int, *, check_failed: bool = False) -> None:
+    text = texts.MAX_SUBSCRIBE_CHECK_FAILED if check_failed else texts.MAX_SUBSCRIBE
+    await _send(user_id, text, max_keyboards.subscribe_keyboard(max_subscription.channel_link()))
+
+
+async def _allow_dialog(user_id: int) -> bool:
+    status = await max_subscription.is_subscribed(user_id)
+    if status is True:
+        return True
+    await _ask_subscribe(user_id, check_failed=status is None)
+    return False
 
 
 async def _intro_if_needed(user_id: int) -> None:
@@ -101,6 +114,7 @@ def _audio_info(message: dict) -> tuple[str, int | None, str]:
 async def _handle_audio(user_id: int, message: dict) -> None:
     url, duration, transcription = _audio_info(message)
     if transcription:
+        await store.add_user_text(user_id, transcription)
         await _send(user_id, f"Я услышал: {escape(transcription)}")
         await _answer(user_id, transcription)
         return
@@ -121,6 +135,7 @@ async def _handle_audio(user_id: int, message: dict) -> None:
     if not text:
         await _send(user_id, texts.VOICE_EMPTY, max_keyboards.menu_keyboard())
         return
+    await store.add_user_text(user_id, text)
     await _send(user_id, f"Я услышал: {escape(text)}")
     await _answer(user_id, text)
 
@@ -134,6 +149,9 @@ async def _handle_message(update: dict) -> None:
     if person is None:
         return
     user_id, username, name = person
+    await store.touch_user(user_id, username, name)
+    if not await _allow_dialog(user_id):
+        return
     if user_id in _busy_users:
         await _send(user_id, texts.BUSY)
         return
@@ -141,7 +159,6 @@ async def _handle_message(update: dict) -> None:
         await _send(user_id, texts.BUSY)
         return
     try:
-        await store.touch_user(user_id, username, name)
         await store.add_request(user_id)
         body = message.get("body") or {}
         text = (body.get("text") or "").strip()
@@ -152,6 +169,7 @@ async def _handle_message(update: dict) -> None:
             return
         await _intro_if_needed(user_id)
         if text:
+            await store.add_user_text(user_id, text)
             await _answer(user_id, text)
             return
         audio_url, _duration, transcription = _audio_info(message)
@@ -173,6 +191,14 @@ async def _handle_callback(update: dict) -> None:
     if person is None:
         return
     user_id, username, name = person
+    await store.touch_user(user_id, username, name)
+    if payload == "sub:check":
+        if await _allow_dialog(user_id):
+            await _show_menu(user_id)
+            await store.mark_greeted(user_id)
+        return
+    if not await _allow_dialog(user_id):
+        return
     if user_id in _busy_users:
         await _send(user_id, texts.BUSY)
         return
@@ -180,7 +206,6 @@ async def _handle_callback(update: dict) -> None:
         await _send(user_id, texts.BUSY)
         return
     try:
-        await store.touch_user(user_id, username, name)
         await store.add_button(user_id)
         if payload == "menu:home":
             await _show_menu(user_id)
@@ -202,11 +227,13 @@ async def _handle_started(update: dict) -> None:
     if person is None:
         return
     user_id, username, name = person
+    await store.touch_user(user_id, username, name)
+    if not await _allow_dialog(user_id):
+        return
     if not _begin(user_id):
         await _send(user_id, texts.BUSY)
         return
     try:
-        await store.touch_user(user_id, username, name)
         await _show_menu(user_id)
         await store.mark_greeted(user_id)
     finally:
