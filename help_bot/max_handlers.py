@@ -16,7 +16,9 @@ def _user_from(data: dict) -> tuple[int, str, str] | None:
     user_id = data.get("user_id")
     if user_id is None:
         return None
-    name = (data.get("name") or data.get("first_name") or "").strip()
+    first = (data.get("first_name") or data.get("name") or "").strip()
+    last = (data.get("last_name") or "").strip()
+    name = " ".join(part for part in (first, last) if part)
     username = (data.get("username") or "").strip()
     return int(user_id), username, name
 
@@ -74,11 +76,11 @@ async def _answer(user_id: int, text: str) -> None:
     await _send(user_id, escape(answer))
 
 
-def _audio_url(message: dict) -> tuple[str, int | None]:
+def _audio_info(message: dict) -> tuple[str, int | None, str]:
     body = message.get("body") or {}
     attachments = body.get("attachments") or []
     if not isinstance(attachments, list):
-        return "", None
+        return "", None, ""
     for item in attachments:
         if not isinstance(item, dict) or item.get("type") != "audio":
             continue
@@ -87,12 +89,21 @@ def _audio_url(message: dict) -> tuple[str, int | None]:
         duration = item.get("duration")
         if duration is None and isinstance(payload, dict):
             duration = payload.get("duration")
-        return str(url or ""), int(duration) if isinstance(duration, int) else None
-    return "", None
+        transcription = item.get("transcription") or ""
+        return (
+            str(url or ""),
+            int(duration) if isinstance(duration, int) else None,
+            str(transcription).strip(),
+        )
+    return "", None, ""
 
 
 async def _handle_audio(user_id: int, message: dict) -> None:
-    url, duration = _audio_url(message)
+    url, duration, transcription = _audio_info(message)
+    if transcription:
+        await _send(user_id, f"Я услышал: {escape(transcription)}")
+        await _answer(user_id, transcription)
+        return
     if not url:
         await _send(user_id, texts.VOICE_FAILED, max_keyboards.menu_keyboard())
         return
@@ -143,9 +154,11 @@ async def _handle_message(update: dict) -> None:
         if text:
             await _answer(user_id, text)
             return
-        audio_url, _duration = _audio_url(message)
-        if audio_url:
+        audio_url, _duration, transcription = _audio_info(message)
+        if audio_url or transcription:
             await _handle_audio(user_id, message)
+            return
+        await _send(user_id, texts.UNKNOWN, max_keyboards.menu_keyboard())
     finally:
         _finish(user_id)
 
@@ -207,4 +220,7 @@ async def process_update(update: dict) -> None:
     elif update_type == "message_callback":
         await _handle_callback(update)
     elif update_type == "message_created":
+        if not update.get("message"):
+            logger.warning("MAX прислал пустое сообщение без текста и голоса")
+            return
         await _handle_message(update)
