@@ -48,6 +48,21 @@ def local_help_links(city: str) -> list[tuple[str, str]]:
     ]
 
 
+def company_links(query: str) -> list[tuple[str, str]]:
+    query = query.strip()
+    encoded = quote(query, safe="")
+    search = urlencode({"query": query})
+    text = urlencode({"text": query})
+    return [
+        ("Отзывы Dream Job", f"https://dreamjob.ru/site/search?{search}"),
+        ("Поиск на hh.ru", f"https://hh.ru/search/vacancy?{text}"),
+        ("Rusprofile", f"https://www.rusprofile.ru/search?{search}"),
+        ("ЕГРЮЛ", "https://egrul.nalog.ru/index.html"),
+        ("Арбитражные дела", "https://kad.arbitr.ru/"),
+        ("Прозрачный бизнес", f"https://pb.nalog.ru/search.html?query={encoded}"),
+    ]
+
+
 OFFICIAL_LINKS = {
     "inspection": "https://онлайнинспекция.рф/",
     "gosuslugi_legal": "https://www.gosuslugi.ru/legal_assistance",

@@ -34,12 +34,8 @@ def subscribe_keyboard() -> InlineKeyboardMarkup:
 
 def menu_keyboard() -> InlineKeyboardMarkup:
     return _markup([
-        [_cb("Составить план", "menu:plan")],
-        [_cb("Срочно: негде ночевать", "menu:urgent")],
-        [_cb("Жильё недорого", "menu:housing"), _cb("Как уехать", "menu:travel")],
-        [_cb("Юрист и работа", "menu:lawyer")],
-        [_cb("Если денег почти нет", "menu:money")],
-        [_cb("Мой план", "menu:myplan")],
+        [_cb("Как проверить компанию", "menu:check")],
+        [_cb("Что настораживает", "menu:signs")],
     ])
 
 

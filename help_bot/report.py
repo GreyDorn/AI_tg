@@ -69,7 +69,7 @@ def build_report(rows: list[dict], usage: dict | None = None) -> str:
     today_requests = sum(int(row["requests_today"]) for row in rows)
     total_requests = sum(int(row["requests_total"]) for row in rows)
     lines = [
-        "<b>Отчёт бота «Домой»</b>",
+        "<b>Отчёт бота проверки компаний</b>",
         "",
         f"Пользователей: {len(rows)}",
         f"Запросов сегодня: {today_requests}",

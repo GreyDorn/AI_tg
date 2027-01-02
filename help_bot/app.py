@@ -1,4 +1,4 @@
-"""Telegram help bot «Домой»."""
+"""Telegram bot for company reviews and reliability checks."""
 
 from __future__ import annotations
 
@@ -30,6 +30,15 @@ async def main() -> None:
     bot = Bot(token=HELP_BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     me = await bot.get_me()
     logger.info("Бот Telegram: %s (@%s)", me.full_name, me.username)
+    try:
+        await bot.set_my_name("Отзывы о компаниях")
+        await bot.set_my_short_description("Отзывы о компаниях и проверка их добросовестности.")
+        await bot.set_my_description(
+            "Бот отвечает только про отзывы о компаниях и их добросовестность. "
+            "Напишите название компании."
+        )
+    except Exception:
+        logger.exception("Не удалось обновить имя бота")
     await subscription.ensure_bot_can_check(bot)
     if ai.is_configured():
         logger.info("Нейросеть подключена: %s", ai.provider_name())
@@ -43,7 +52,7 @@ async def main() -> None:
         logger.info("Ежедневный отчёт администратору включён")
     else:
         logger.warning("Ежедневный отчёт выключен: не задан HELP_ADMIN_ID")
-    logger.info("Бот «Домой» запущен")
+    logger.info("Бот проверки компаний запущен")
     try:
         await dp.start_polling(bot)
     finally:

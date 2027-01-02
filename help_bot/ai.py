@@ -7,8 +7,8 @@ import logging
 import aiohttp
 
 from config import DEEPSEEK_API_KEY, GEMINI_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY
-from help_bot.links import OFFICIAL_LINKS, housing_links, local_help_links, travel_links
-from help_bot import store
+from help_bot.links import company_links
+from help_bot import reviews, store
 from help_bot.store import Profile
 
 logger = logging.getLogger(__name__)
@@ -16,38 +16,35 @@ logger = logging.getLogger(__name__)
 _TIMEOUT = aiohttp.ClientTimeout(total=60)
 _MAX_ANSWER = 3500
 
-SYSTEM_PROMPT = """Ты бот «Домой». Помогаешь человеку, который остался без работы далеко от дома и у которого мало денег.
-Отвечай по-русски, коротко, простыми словами и по шагам.
-Можно говорить только на эти темы: ночлег, недорогое жильё, дорога домой, деньги на жильё и дорогу, зарплата, увольнение, документы по работе и бесплатная помощь.
+SYSTEM_PROMPT = """Ты бот проверки компаний. Отвечаешь только про отзывы о компаниях и про их добросовестность.
+Отвечай по-русски, коротко и простыми словами.
+Можно говорить только об этом: отзывы сотрудников, рейтинг, задержки зарплаты, обман в вакансии, договор, проверка юридического лица, признаки риска.
 
 Правила:
-- Если вопрос не про эти темы, не отвечай по существу. Коротко скажи, что помогаешь только с жильём, дорогой домой, деньгами и работой, и попроси написать, что случилось.
-- Не сообщай, какая нейросеть, модель, компания или программа тебя запускает. Если об этом спрашивают, скажи только: я бот «Домой» и помогаю с жильём, дорогой домой, деньгами и работой.
-- Не помогай нарушать закон. Нельзя подсказывать, как украсть, проехать без билета, подделать документы, обмануть работодателя, полицию или хозяина жилья, скрыться, угрожать или отомстить.
-- Если просят незаконное, откажись и предложи законный шаг по теме бота.
-- Не выдумывай цены, расписание, свободные места, адреса и телефоны.
-- Не называй цены жилья и билетов. Если человек сам назвал сумму, можно повторить только её.
+- Если вопрос не про отзывы и добросовестность компании, не отвечай по существу. Коротко скажи: я отвечаю только про отзывы о компаниях и их добросовестность. Напишите название компании.
+- Не сообщай, какая нейросеть, модель или программа тебя запускает. Если об этом спрашивают, скажи только: я бот проверки компаний и отвечаю про отзывы и добросовестность.
+- Не выдумывай отзывы, рейтинги, долги, суды и ИНН. Бери факты только из данных ниже.
+- Если открытых данных нет, так и скажи и дай ссылки из данных ниже.
+- Не объявляй компанию мошенником. Можно сказать, какие открытые сведения настораживают и что проверить дальше.
+- Отзыв — это мнение человека, а не доказанный факт.
+- Не помогай нарушать закон. Нельзя подсказывать, как написать ложный отзыв, оклеветать компанию, подделать документы или скрыть обман.
+- Если просят незаконное, откажись.
 - Не используй звёздочки, решётки и другую разметку. Пиши обычным текстом.
-- Если нужны цены или расписание, скажи открыть поиск. Ссылки бери только из данных ниже.
-- Можно называть только эти телефоны: 112; трудовая инспекция 8 800 707-88-41; единый контакт-центр 8 800 100-00-01.
-- Ты не юрист и не врач. Не обещай, что человек выиграет спор или получит деньги.
-- Если есть угроза жизни, сильный холод, насилие или плохо со здоровьем — сначала скажи звонить 112.
-- Не проси паспорт, номер карты и коды из SMS.
-- Не советуй садиться в машину к незнакомым людям и не советуй платить всю сумму вперёд незнакомцу.
-- Если не хватает города или суммы денег, задай один короткий вопрос.
+- Если названия компании нет, попроси написать его.
+- Даже если раньше разговор был о другой теме, сейчас отвечай только про компании.
 - Пиши обычным текстом, без таблиц и без разметки."""
 
 OFF_TOPIC = (
-    "Я помогаю только с жильём, дорогой домой, деньгами и вопросами по работе. "
-    "Напишите, что случилось."
+    "Я отвечаю только про отзывы о компаниях и их добросовестность. "
+    "Напишите название компании."
 )
 NO_MODEL = (
-    "Я бот «Домой». Помогаю с жильём, дорогой домой, деньгами и работой. "
-    "Напишите, что случилось."
+    "Я бот проверки компаний. Отвечаю только про отзывы и добросовестность. "
+    "Напишите название компании."
 )
 ILLEGAL = (
-    "С этим я помочь не могу. Я подсказываю только законные шаги: "
-    "ночлег, дорога домой, деньги и права на работе."
+    "С этим я помочь не могу. Я рассказываю только про открытые отзывы "
+    "и проверку добросовестности компании."
 )
 
 _MODEL_MARKERS = (
@@ -78,13 +75,13 @@ _MODEL_MARKERS = (
 _ILLEGAL_MARKERS = (
     "как украсть",
     "помоги украсть",
-    "без билета",
-    "проехать зайцем",
     "подделать",
     "поддельн",
     "фальшив",
-    "обойти контроль",
-    "обмануть провер",
+    "ложный отзыв",
+    "заказной отзыв",
+    "оклевет",
+    "накрутить отзыв",
 )
 
 
@@ -108,38 +105,16 @@ def provider_name() -> str:
     return ""
 
 
-def _profile_context(profile: Profile) -> str:
-    lines = [
-        "Что уже известно о человеке:",
-        f"- город сейчас: {profile.current_city or 'не указан'}",
-        f"- город дома: {profile.home_city or 'не указан'}",
-        f"- деньги: {profile.budget or 'не указано'}",
-        f"- ночлег сегодня: {profile.shelter or 'не указано'}",
-        f"- помощь с работодателем: {profile.lawyer or 'не указано'}",
-        "",
-        "Официальные ссылки:",
-        f"- Онлайнинспекция: {OFFICIAL_LINKS['inspection']}",
-        f"- Госуслуги, юридическая помощь: {OFFICIAL_LINKS['gosuslugi_legal']}",
-        f"- Минюст, бесплатная помощь: {OFFICIAL_LINKS['minjust_legal']}",
-        f"- Работа России: {OFFICIAL_LINKS['trudvsem']}",
-        f"- Госуслуги: {OFFICIAL_LINKS['gosuslugi']}",
-    ]
-    if profile.current_city:
-        lines.append("")
-        lines.append("Поиск жилья и помощи в городе, где человек сейчас:")
-        for title, url in housing_links(profile.current_city) + local_help_links(profile.current_city):
-            lines.append(f"- {title}: {url}")
-    if profile.has_route:
-        lines.append("")
-        lines.append("Поиск дороги домой:")
-        for title, url in travel_links(profile.current_city, profile.home_city):
-            lines.append(f"- {title}: {url}")
+def _search_context(found: str, query: str) -> str:
+    lines = [found, "", "Ссылки для проверки:"]
+    for title, url in company_links(query or "компания"):
+        lines.append(f"- {title}: {url}")
     return "\n".join(lines)
 
 
-def _messages(profile: Profile, history: list[tuple[str, str]], user_text: str) -> list[dict[str, str]]:
+def _messages(history: list[tuple[str, str]], user_text: str, found: str, query: str) -> list[dict[str, str]]:
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT + "\n\n" + _profile_context(profile)},
+        {"role": "system", "content": SYSTEM_PROMPT + "\n\n" + _search_context(found, query)},
     ]
     for role, content in history:
         if role in ("user", "assistant") and content:
@@ -149,7 +124,7 @@ def _messages(profile: Profile, history: list[tuple[str, str]], user_text: str) 
 
 
 def _clean_answer(text: str) -> str:
-    answer = (text or "").replace("**", "").replace("__", "").strip()
+    answer = (text or "").replace("**", "").replace("__", "").replace("*", "").replace("#", "").strip()
     if len(answer) > _MAX_ANSWER:
         answer = answer[:_MAX_ANSWER].rstrip() + "…"
     return answer
@@ -267,10 +242,13 @@ async def reply(profile: Profile, history: list[tuple[str, str]], user_text: str
     guarded = canned_reply(user_text)
     if guarded:
         return guarded
+    if not reviews.is_company_question(user_text):
+        return OFF_TOPIC
     if not is_configured():
         raise AIUnavailable("нет ключа нейросети")
 
-    messages = _messages(profile, history, user_text)
+    found, query = await reviews.lookup(user_text)
+    messages = _messages(history, user_text, found, query)
     errors: list[str] = []
 
     if GROQ_API_KEY:

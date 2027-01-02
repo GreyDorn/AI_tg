@@ -148,22 +148,10 @@ async def _handle_menu(send: Send, profile: store.Profile, action: str) -> None:
     await store.save(profile)
     if action == "home":
         await _show_menu(send)
-    elif action == "plan":
-        await _start_plan(send, profile)
-    elif action == "urgent":
-        await _show_urgent(send, profile)
-    elif action == "housing":
-        await _show_housing(send, profile)
-    elif action == "travel":
-        await _show_travel(send, profile)
-    elif action == "lawyer":
-        await _show_lawyer(send)
-    elif action == "prevent":
-        await _show_prevent(send)
-    elif action == "money":
-        await _show_money(send, profile)
-    elif action == "myplan":
-        await _show_plan(send, profile)
+    elif action == "check":
+        await send(texts.HOW_TO_CHECK, keyboards.back_menu_keyboard())
+    elif action == "signs":
+        await send(texts.RISK_SIGNS, keyboards.back_menu_keyboard())
     else:
         await _show_menu(send, texts.UNKNOWN)
 
@@ -252,8 +240,7 @@ async def on_choice(callback: CallbackQuery, bot: Bot) -> None:
         return
     await store.touch_user(callback.from_user.id, callback.from_user.username or "", callback.from_user.full_name or "")
     await store.add_button(callback.from_user.id)
-    profile = await store.get_or_create(callback.from_user.id)
-    await _handle_choice(send, profile, callback.data)
+    await _show_menu(send, texts.UNKNOWN)
 
 
 async def _handle_user_text(message: Message, text: str) -> None:
@@ -262,26 +249,17 @@ async def _handle_user_text(message: Message, text: str) -> None:
     send = _sender_from_message(message)
     profile = await store.get_or_create(message.from_user.id)
     command = text.split()[0].lower() if text else ""
-    if command in ("/menu", "меню"):
+    if command in ("/menu", "меню", "/plan", "план"):
         profile.waiting = ""
         await store.save(profile)
         await _show_menu(send)
-        return
-    if command in ("/plan", "план"):
-        await _start_plan(send, profile)
-        return
-    if await _handle_waiting(send, profile, text):
         return
 
     if ai.is_configured():
         await _answer_with_ai(message, profile, text)
         return
 
-    action = _keyword_action(text)
-    if action:
-        await _handle_menu(send, profile, action)
-        return
-    await _show_menu(send, texts.UNKNOWN)
+    await send(texts.HOW_TO_CHECK, keyboards.menu_keyboard())
 
 
 async def _answer_with_ai(message: Message, profile: store.Profile, text: str) -> None:
@@ -293,10 +271,6 @@ async def _answer_with_ai(message: Message, profile: store.Profile, text: str) -
     except Exception:
         logger.exception("Нейросеть не ответила")
         await _delete_notice(notice)
-        action = _keyword_action(text)
-        if action:
-            await _handle_menu(send, profile, action)
-            return
         await send(texts.AI_FAILED, keyboards.menu_keyboard())
         return
 
